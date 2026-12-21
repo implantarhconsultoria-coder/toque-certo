@@ -26,6 +26,8 @@ export default function GameOverScreen({ navigation, route }: Props) {
   const [doubled, setDoubled] = useState(false);
   const [adBusy, setAdBusy] = useState(false);
   const applied = useRef(false);
+  const doubling = useRef(false);
+  const rewardGranted = useRef(false);
 
   useEffect(() => { preloadRewardedAd('fim_de_partida'); }, []);
 
@@ -42,11 +44,14 @@ export default function GameOverScreen({ navigation, route }: Props) {
   }, [score, bestCombo]);
 
   async function doubleCoins() {
-    if (adBusy || doubled || !progress) return;
+    if (doubling.current || rewardGranted.current || !progress) return;
+    doubling.current = true;
     setAdBusy(true);
     const ok = await showRewardedAd('dobrar_moedas');
     setAdBusy(false);
-    if (!ok) { setShareMessage('VÍDEO INDISPONÍVEL AGORA. TENTE MAIS TARDE.'); return; }
+    if (!ok) { doubling.current = false; setShareMessage('VÍDEO INDISPONÍVEL AGORA. TENTE MAIS TARDE.'); return; }
+    rewardGranted.current = true;
+    doubling.current = false;
     const next = { ...progress, coins: progress.coins + earned.coins };
     setProgress(next);
     setDoubled(true);

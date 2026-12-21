@@ -103,7 +103,7 @@ test('recompensa de anúncio que não está em exibição é ignorada', async ()
   const t = setup();
   await t.ctrl.preload();
   t.ads[0].emit(EV.LOADED);
-  t.ads[0].emit(EV.EARNED_REWARD);
+  t.ads[0].emit(EV.EARNED_REWARD, { type: 'coins', amount: 1 });
   assert.ok(!t.kinds().includes('reward'));
 });
 
@@ -116,7 +116,7 @@ test('dois toques simultâneos não abrem dois anúncios', async () => {
   assert.equal(await p2, false);
   await flush();
   assert.equal(t.ads[0].shows, 1);
-  t.ads[0].emit(EV.EARNED_REWARD);
+  t.ads[0].emit(EV.EARNED_REWARD, { type: 'coins', amount: 1 });
   t.ads[0].emit(EV.CLOSED);
   assert.equal(await p1, true);
 });
@@ -135,7 +135,7 @@ test('tempo esgotado não trava, não premia, e o anúncio que chega depois fica
   const p2 = t.ctrl.show('bonus_diario');
   await flush();
   assert.equal(t.ads.length, 1);
-  t.ads[0].emit(EV.EARNED_REWARD);
+  t.ads[0].emit(EV.EARNED_REWARD, { type: 'coins', amount: 1 });
   t.ads[0].emit(EV.CLOSED);
   assert.equal(await p2, true);
 });
@@ -197,8 +197,8 @@ test('eventos repetidos do SDK não duplicam recompensa nem fechamento', async (
   t.ads[0].emit(EV.LOADED);
   const p = t.ctrl.show('a');
   await flush();
-  t.ads[0].emit(EV.EARNED_REWARD);
-  t.ads[0].emit(EV.EARNED_REWARD);
+  t.ads[0].emit(EV.EARNED_REWARD, { type: 'coins', amount: 1 });
+  t.ads[0].emit(EV.EARNED_REWARD, { type: 'coins', amount: 1 });
   t.ads[0].emit(EV.CLOSED);
   t.ads[0].emit(EV.CLOSED);
   assert.equal(await p, true);
@@ -234,4 +234,21 @@ test('invalidar consentimento libera espera de anúncio em carga', async () => {
   t.ctrl.invalidate();
   assert.equal(await pending, false);
   assert.ok(!t.kinds().includes('reward'));
+});
+
+test('payloads inválidos, callbacks após fechar e recibo de outra instância não premiam', async () => {
+  const t = setup();
+  await t.ctrl.preload();
+  const first = t.ads[0];
+  first.emit(EV.LOADED);
+  const p = t.ctrl.show('qa');
+  await flush();
+  for (const bad of [undefined, null, {}, { type: 'coins', amount: 0 }, { type: ' ', amount: 1 }, { type: 'coins', amount: Infinity }]) {
+    first.emit(EV.EARNED_REWARD, bad);
+  }
+  first.emit(EV.CLOSED);
+  assert.equal(await p, false);
+  first.emit(EV.EARNED_REWARD, { type: 'coins', amount: 1 });
+  await flush();
+  assert.equal(t.kinds().filter(k => k === 'reward').length, 0);
 });

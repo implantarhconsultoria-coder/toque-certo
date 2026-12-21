@@ -272,8 +272,11 @@ export class RewardedController {
         responseId: info?.responseId ?? null,
       });
     });
-    on(ev.EARNED_REWARD, () => {
-      if (slot.state !== 'showing' || slot.earned) return;
+    on(ev.EARNED_REWARD, (payload?: unknown) => {
+      if (slot.state !== 'showing' || slot.earned || this.slot !== slot) return;
+      const reward = payload as { type?: unknown; amount?: unknown } | undefined;
+      if (!reward || typeof reward.type !== 'string' || !reward.type.trim() ||
+          typeof reward.amount !== 'number' || !Number.isFinite(reward.amount) || reward.amount <= 0) return;
       slot.earned = true;
       this.d.record('reward', slot.id, { placement: slot.placement });
     });

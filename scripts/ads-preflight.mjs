@@ -27,21 +27,32 @@ else {
 if (!app.plugins.some(p => (Array.isArray(p) ? p[0] : p) === 'expo-tracking-transparency')) {
   errors.push('Plugin expo-tracking-transparency ausente (ATT no iOS).');
 }
-if (!native.includes(`'${EXPECTED.rewardedIos}'`)) errors.push('ID premiado iOS de produção alterado.');
-if (!native.includes(`'${EXPECTED.rewardedAndroid}'`)) errors.push('ID premiado Android de produção alterado.');
+if (/ca-app-pub-\d/.test(native) || !native.includes('ads.TestIds.REWARDED')) errors.push('Runtime QA deve usar somente IDs demo do SDK, sem fallback.');
 if (/requestNonPersonalizedAdsOnly\s*:\s*true/.test(native)) errors.push('Anúncios não personalizados forçados para todos.');
 
+const demoProfiles = new Set(['ads-validation', 'ads-validation-ios']);
+for (const [name, profile] of Object.entries(eas.build ?? {})) {
+  if (demoProfiles.has(name)) continue;
+  const env = profile.env ?? {};
+  if (env.EXPO_PUBLIC_ADS_ENABLED === 'true' || env.EXPO_PUBLIC_ADS_QA_ONLY === '1' ||
+      env.EXPO_PUBLIC_ADMOB_USE_TEST_IDS === '1') errors.push(`Perfil ${name} tenta habilitar anúncio fora do QA.`);
+}
 for (const name of ['production', 'testflight']) {
   const env = eas.build?.[name]?.env ?? {};
-  if (env.EXPO_PUBLIC_ADMOB_USE_TEST_IDS === '1') errors.push(`Perfil ${name} usa anúncios de teste.`);
+  if (env.EXPO_PUBLIC_ADS_ENABLED !== 'false') errors.push(`Perfil ${name} deve manter os anúncios explicitamente desligados.`);
   if (env.EXPO_PUBLIC_AD_DIAGNOSTICS === '1') errors.push(`Perfil ${name} exibe diagnóstico.`);
   for (const k of ['EXPO_PUBLIC_ADMOB_REWARDED_IOS', 'EXPO_PUBLIC_ADMOB_REWARDED_ANDROID']) {
     if (env[k] && /3940256099942544/.test(env[k])) errors.push(`Perfil ${name}: ${k} é ID de teste.`);
   }
 }
-for (const name of ['ads-validation', 'ads-validation-ios']) {
+for (const name of demoProfiles) {
   const env = eas.build?.[name]?.env ?? {};
-  if (env.EXPO_PUBLIC_ADMOB_USE_TEST_IDS !== '1') errors.push(`Perfil ${name} deve usar anúncios de teste.`);
+  if (env.EXPO_PUBLIC_ADMOB_USE_TEST_IDS !== '1' || env.EXPO_PUBLIC_ADS_QA_ONLY !== '1' ||
+      env.EXPO_PUBLIC_ADS_ENABLED !== 'true' || env.EXPO_PUBLIC_AD_TELEMETRY_REMOTE !== '0') {
+    errors.push(`Perfil ${name} precisa isolar QA, usar somente IDs de teste e desativar telemetria remota.`);
+  }
+  if (eas.build?.[name]?.distribution !== 'internal') errors.push(`Perfil ${name} deve manter distribuição interna.`);
+  if (eas.build?.[name]?.autoIncrement === true) errors.push(`Perfil ${name} não deve incrementar versão compartilhada.`);
 }
 
 if (errors.length) {

@@ -2,6 +2,7 @@
 // Nenhum dado pessoal: apenas um identificador aleatório de instalação, sem e-mail ou conta.
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState, Platform } from 'react-native';
+import Constants from 'expo-constants';
 import {
   applyAdEvent, emptyMetrics, markActiveDay, reviveMetrics, summarize,
   type AdEvent, type AdEventInput, type MetricsState, type MetricsSummary,
@@ -16,6 +17,7 @@ const BATCH = 50;
 
 /** Envio remoto só quando explicitamente habilitado e o Supabase estiver configurado. */
 export const remoteTelemetryEnabled =
+  process.env.EXPO_PUBLIC_ADS_QA_ONLY !== '1' &&
   process.env.EXPO_PUBLIC_AD_TELEMETRY_REMOTE?.trim() === '1' && Boolean(supabase);
 
 /** Painel de diagnóstico visível em desenvolvimento ou em builds de validação. */
@@ -115,12 +117,7 @@ export async function resetAdMetrics(): Promise<void> {
 }
 
 function appVersion(): string | null {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    return require('../../app.json').expo?.version ?? null;
-  } catch {
-    return null;
-  }
+  return Constants.expoConfig?.version ?? null;
 }
 
 /** Envia eventos pendentes ao Supabase (tabela public.ad_events). Falhas mantêm a fila. */

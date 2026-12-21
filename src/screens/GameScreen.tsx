@@ -87,7 +87,7 @@ export default function GameScreen({ navigation }: Props) {
   }
 
   async function watchToContinue() {
-    if (adLoading) return;
+    if (continueUsed.current) return;
     continueUsed.current = true;
     setAdLoading(true);
     const earned = await showRewardedAd('continuar_partida');
@@ -103,6 +103,7 @@ export default function GameScreen({ navigation }: Props) {
   }
 
   function declineContinue() {
+    if (continueUsed.current) return;
     continueUsed.current = true;
     setOfferContinue(false);
     void finishGame();

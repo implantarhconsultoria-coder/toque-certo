@@ -17,7 +17,24 @@ function withOptionalPortraitFeature(config) {
 
 module.exports = ({ config }) => {
   config = withOptionalPortraitFeature(config);
-  if (process.env.EXPO_PUBLIC_ADS_ENABLED !== 'false') return config;
+  const demo = process.env.EXPO_PUBLIC_ADS_QA_ONLY === '1'
+    && process.env.EXPO_PUBLIC_ADS_ENABLED === 'true'
+    && process.env.EXPO_PUBLIC_ADMOB_USE_TEST_IDS === '1';
+  if (demo) return {
+    ...config,
+    name: 'Toque Certo QA',
+    scheme: 'toquecertoqa',
+    ios: { ...config.ios, bundleIdentifier: 'com.implanta.toquecerto.qa' },
+    android: { ...config.android, package: 'com.implanta.toquecerto.qa' },
+    plugins: config.plugins.map(plugin => (
+      Array.isArray(plugin) && plugin[0] === 'react-native-google-mobile-ads'
+        ? [plugin[0], { ...plugin[1],
+          iosAppId: 'ca-app-pub-3940256099942544~1458002511',
+          androidAppId: 'ca-app-pub-3940256099942544~3347511713',
+          delayAppMeasurementInit: true }]
+        : plugin
+    )),
+  };
 
   return {
     ...config,

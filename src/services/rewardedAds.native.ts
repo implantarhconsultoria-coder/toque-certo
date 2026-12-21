@@ -1,34 +1,30 @@
 // Anúncios premiados para iOS e Android; a versão web não exibe anúncios.
-// Desenvolvimento (e builds de validação com EXPO_PUBLIC_ADMOB_USE_TEST_IDS=1) usam
-// exclusivamente unidades oficiais de teste do Google. Produção usa as unidades AdMob do Toque Certo.
+// Este candidato só permite unidades oficiais de teste do Google.
 import { Alert, AppState, Platform } from 'react-native';
 import { toMicros, type AdEventKind, type AdPlatform } from './adMetrics';
 import { RewardedController, type RecordExtras } from './rewardedController';
 import { newId, recordAdEvent, startAdTelemetryLifecycle } from './adTelemetry';
 
 export function rewardedAdsAvailable(): boolean {
-  // Temporary publisher-wide kill switch: no SDK initialization, requests or rewarded placements.
-  if (process.env.EXPO_PUBLIC_ADS_ENABLED === 'false') return false;
+  // Neste candidato, só o QA com IDs de teste pode chegar ao SDK.
+  if (process.env.EXPO_PUBLIC_ADS_QA_ONLY !== '1' ||
+      process.env.EXPO_PUBLIC_ADS_ENABLED !== 'true' ||
+      process.env.EXPO_PUBLIC_ADMOB_USE_TEST_IDS !== '1') return false;
   return Platform.OS === 'ios' || Platform.OS === 'android';
 }
 
-// IDs de produção preservados (não alterar sem conferir no console AdMob).
-export const PRODUCTION_REWARDED_IOS = 'ca-app-pub-9360827223542670/2709077242';
-export const PRODUCTION_REWARDED_ANDROID = 'ca-app-pub-9360827223542670/8368598037';
-
-/** Anúncios de teste em desenvolvimento ou quando a build de validação pedir. */
-export const usingTestAds = __DEV__ || process.env.EXPO_PUBLIC_ADMOB_USE_TEST_IDS?.trim() === '1';
+export const usingTestAds = process.env.EXPO_PUBLIC_ADS_QA_ONLY === '1' &&
+  process.env.EXPO_PUBLIC_ADS_ENABLED === 'true' && process.env.EXPO_PUBLIC_ADMOB_USE_TEST_IDS === '1';
 
 function sdk(): any {
   return require('react-native-google-mobile-ads');
 }
 
-function unitId(): string {
-  if (usingTestAds) return sdk().TestIds.REWARDED;
-  const configured = Platform.OS === 'ios'
-    ? process.env.EXPO_PUBLIC_ADMOB_REWARDED_IOS
-    : process.env.EXPO_PUBLIC_ADMOB_REWARDED_ANDROID;
-  return configured?.trim() || (Platform.OS === 'ios' ? PRODUCTION_REWARDED_IOS : PRODUCTION_REWARDED_ANDROID);
+/** Banner shares the same UMP/ATT/SDK gate as rewarded; web never reaches it. */
+export async function prepareDemoBanner(): Promise<typeof import('react-native-google-mobile-ads') | null> {
+  if (!rewardedAdsAvailable()) return null;
+  try { return await prepare() && !privacyEditing ? sdk() : null; }
+  catch { return null; }
 }
 
 function reportFailure(stage: string, error?: unknown): void {
@@ -105,9 +101,10 @@ let controller: RewardedController | null = null;
 
 function getController(): RewardedController {
   if (controller) return controller;
+  if (!rewardedAdsAvailable()) throw new Error('ads_disabled');
   const ads = sdk();
   const platform = Platform.OS as AdPlatform;
-  const adUnitId = unitId();
+  const adUnitId = ads.TestIds.REWARDED;
   controller = new RewardedController({
     // Sem requestNonPersonalizedAdsOnly: o SDK aplica a escolha registrada pelo UMP (TCF).
     // Forçar anúncios não personalizados para todos reduzia o leilão e o eCPM.

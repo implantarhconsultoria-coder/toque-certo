@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, ScrollView, StyleSheet, TouchableOpacity, Modal, Switch, Linking, Platform, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -9,6 +9,9 @@ import { colors } from '../theme/colors';
 import { useAuth } from '../auth/AuthContext';
 import { ArcadeBackdrop, GlassStat, NeonButton } from '../components/ArcadeUI';
 import { loadProgress, saveProgress } from '../services/progressStore';
+import { useIsFocused } from '@react-navigation/native';
+import AdFooter from '../components/AdFooter';
+import { dailyClaimMultiplier, HOME_HORIZONTAL_GUTTER } from '../services/demoAdsUi';
 import AdDiagnosticsPanel from '../components/AdDiagnosticsPanel';
 import { preloadRewardedAd, rewardedAdsAvailable, showRewardedAd, showAdPrivacyOptions } from '../services/rewardedAds';
 import { canClaimDaily, claimDaily, dailyReward, EMPTY_PROGRESS, levelInfo, parseChallenge, Progress } from '../utils/progression';
@@ -35,6 +38,8 @@ export default function StartScreen({ navigation }: Props) {
   const [progress, setProgress] = useState<Progress>(EMPTY_PROGRESS);
   const [dailyMsg, setDailyMsg] = useState('');
   const [dailyBusy, setDailyBusy] = useState(false);
+  const dailyClaimLock = useRef(false);
+  const isFocused = useIsFocused();
   const [challenge, setChallenge] = useState<{ score: number; from: string | null } | null>(null);
 
   useEffect(() => {
@@ -48,19 +53,26 @@ export default function StartScreen({ navigation }: Props) {
   }, []);
 
   async function collectDaily(withAd: boolean) {
-    if (dailyBusy) return;
+    if (dailyClaimLock.current) return;
+    dailyClaimLock.current = true;
     setDailyBusy(true);
-    let multiplier = 1;
-    if (withAd) {
-      const ok = await showRewardedAd('bonus_diario');
-      if (ok) multiplier = 2;
+    try {
+      setDailyMsg('');
+      const earned = withAd && await showRewardedAd('bonus_diario');
+      const multiplier = dailyClaimMultiplier(withAd, earned);
+      if (multiplier === null) {
+        setDailyMsg('VÍDEO NÃO CONCLUÍDO. SEU BÔNUS AINDA ESTÁ DISPONÍVEL.');
+        return;
+      }
+      const current = await loadProgress();
+      const result = claimDaily(current, new Date(), multiplier);
+      setProgress(result.progress);
+      await saveProgress(result.progress);
+      setDailyMsg(result.coins > 0 ? '+' + result.coins + ' MOEDAS · SEQUÊNCIA ' + result.progress.streak + ' DIA(S) 🔥' : 'VOLTE AMANHÃ!');
+    } finally {
+      dailyClaimLock.current = false;
+      setDailyBusy(false);
     }
-    const current = await loadProgress();
-    const result = claimDaily(current, new Date(), multiplier);
-    setProgress(result.progress);
-    await saveProgress(result.progress);
-    setDailyMsg(result.coins > 0 ? '+' + result.coins + ' MOEDAS · SEQUÊNCIA ' + result.progress.streak + ' DIA(S) 🔥' : 'VOLTE AMANHÃ!');
-    setDailyBusy(false);
   }
 
   const load = useCallback(async () => {
@@ -136,7 +148,8 @@ export default function StartScreen({ navigation }: Props) {
               )}
             </View>
           </View>
-        ) : !!dailyMsg && <Text style={styles.dailyDone}>{dailyMsg}</Text>}
+        ) : null}
+        {!!dailyMsg && <Text accessibilityLiveRegion="polite" style={styles.dailyDone}>{dailyMsg}</Text>}
 
         <View style={styles.actions}>
           <NeonButton label={challenge ? '⚔  ACEITAR DESAFIO' : '▶  JOGAR'} onPress={() => navigation.navigate('Game')} />
@@ -156,6 +169,7 @@ export default function StartScreen({ navigation }: Props) {
           </View>
           <Text style={styles.footerNote}>JOGUE GRÁTIS · SUBA DE NÍVEL · DESAFIE AMIGOS</Text>
         </View>
+        {isFocused && panel === null && !dailyBusy && <AdFooter />}
       </ScrollView>
 
       <Modal visible={panel !== null} transparent animationType="fade" onRequestClose={() => setPanel(null)}>
@@ -229,7 +243,7 @@ const styles = StyleSheet.create({
   dailyDone: { color: colors.accentLime, fontWeight: '900', fontSize: 11, textAlign: 'center', marginTop: 12, letterSpacing: 1 },
   screen: { flex: 1, backgroundColor: colors.bgDeep },
   scroll: { flex: 1 },
-  scrollContent: { flexGrow: 1, paddingHorizontal: 22, maxWidth: 460, width: '100%', alignSelf: 'center', paddingTop: 10, paddingBottom: 22 },
+  scrollContent: { flexGrow: 1, paddingHorizontal: HOME_HORIZONTAL_GUTTER, maxWidth: 460, width: '100%', alignSelf: 'center', paddingTop: 10, paddingBottom: 22 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 54 },
   headerIcon: { height: 43, width: 43, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(32,35,83,0.58)', borderWidth: 1, borderColor: 'rgba(122,141,255,0.4)' },
   headerGlyph: { color: '#D5E3FF', fontSize: 25, fontWeight: '900' },

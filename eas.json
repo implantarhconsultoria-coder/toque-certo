@@ -40,18 +40,23 @@
       },
       "env": {
         "EXPO_PUBLIC_ADMOB_USE_TEST_IDS": "1",
-        "EXPO_PUBLIC_AD_DIAGNOSTICS": "1"
+        "EXPO_PUBLIC_AD_DIAGNOSTICS": "1",
+        "EXPO_PUBLIC_ADS_QA_ONLY": "1",
+        "EXPO_PUBLIC_ADS_ENABLED": "true",
+        "EXPO_PUBLIC_AD_TELEMETRY_REMOTE": "0"
       }
     },
     "ads-validation-ios": {
-      "distribution": "store",
+      "distribution": "internal",
       "ios": {
         "simulator": false
       },
-      "autoIncrement": true,
       "env": {
         "EXPO_PUBLIC_ADMOB_USE_TEST_IDS": "1",
-        "EXPO_PUBLIC_AD_DIAGNOSTICS": "1"
+        "EXPO_PUBLIC_AD_DIAGNOSTICS": "1",
+        "EXPO_PUBLIC_ADS_QA_ONLY": "1",
+        "EXPO_PUBLIC_ADS_ENABLED": "true",
+        "EXPO_PUBLIC_AD_TELEMETRY_REMOTE": "0"
       }
     }
   },
