@@ -169,12 +169,31 @@ public final class ToqueDemoSmokeTest {
         long limit = deadline(75000);
         boolean credited = false;
         boolean closed = false;
+        boolean sawEarnedLabel = false;
+        boolean sawCloseControl = false;
+        boolean triedSafeClose = false;
         while (SystemClock.uptimeMillis() < limit) {
             if (visible(CREDIT)) { credited = true; break; }
             if (visible(ABORTED) || visible(UNAVAILABLE)) { unavailableOrAborted(); return; }
-            if (!closed && visible(EARNED) && visible(CLOSE_AD) && clickNamed(CLOSE_AD)) {
-                closed = true;
-                mark("EXPLICIT_COMPLETED_DEMO_CLOSE_OK");
+            boolean earnedLabel = visible(EARNED);
+            boolean closeControl = visible(CLOSE_AD);
+            if (earnedLabel && !sawEarnedLabel) {
+                sawEarnedLabel = true;
+                mark("DEMO_EARNED_LABEL_VISIBLE");
+            }
+            if (closeControl && !sawCloseControl) {
+                sawCloseControl = true;
+                mark("DEMO_NAMED_CLOSE_VISIBLE");
+            }
+            if (!closed && earnedLabel && closeControl) {
+                if (!triedSafeClose) {
+                    triedSafeClose = true;
+                    mark("DEMO_SAFE_CLOSE_GATE_REACHED");
+                }
+                if (clickNamed(CLOSE_AD)) {
+                    closed = true;
+                    mark("EXPLICIT_COMPLETED_DEMO_CLOSE_OK");
+                }
             }
             // Never press Back, click a creative, follow a link or guess at X/button coordinates.
             SystemClock.sleep(350);

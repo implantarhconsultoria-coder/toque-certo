@@ -19,7 +19,9 @@ test ! -e android/app/build/outputs/toque-testlab-verified
 test -x ./node_modules/.bin/expo
 phase=verify_source
 printf '%s\n' \
-  'e47ed78b13a9b2b9d794f45291e730d0f83b3da33aec5e925da6df4c1bcfa51f  src/services/rewardedAds.native.ts' \
+  '61bb2ef7681a9397e3c277f0b951213729e130883aebc77bd0c4abfc59fe0f74  src/services/rewardedAds.native.ts' \
+  'eae677662a5e0ba398be8f5d8e23d241d64ee234b5ea8e381a7def216454f371  scripts/qa/android-testlab/ToqueDemoSmokeTest.java' \
+  'cb657095cb158d5221344a05605181b747c9da3642fa0fbfd512db40c63f9013  scripts/qa/android-testlab/run-existing-demo-x86-reward.sh' \
   '2f06c8805be612baae45953afc3007dbf5237bc13e226c83457649cadc74dc45  src/components/AdFooter.native.tsx' \
   '5f18fcfe773bc4178b32cc600f73bf22e47740d4722809831cfa49a67a17a333  tests/ads-demo-isolation.test.mjs' | sha256sum -c -
 phase=verify_resolved_config

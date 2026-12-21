@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { RewardedController } from '../src/services/rewardedController.ts';
 import { toMicros } from '../src/services/adMetrics.ts';
 
+import { dailyClaimMultiplier } from '../src/services/demoAdsUi.ts';
+import { EMPTY_PROGRESS, canClaimDaily, claimDaily } from '../src/utils/progression.ts';
+
 const EV = {
   LOADED: 'rewarded_loaded', EARNED_REWARD: 'rewarded_earned_reward', ERROR: 'error', OPENED: 'opened',
   CLOSED: 'closed', PAID: 'paid', IMPRESSION: 'impression', CLICKED: 'clicked',
@@ -251,4 +254,46 @@ test('payloads inválidos, callbacks após fechar e recibo de outra instância n
   first.emit(EV.EARNED_REWARD, { type: 'coins', amount: 1 });
   await flush();
   assert.equal(t.kinds().filter(k => k === 'reward').length, 0);
+});
+
+test('bônus diário integrado só credita 40 após callback válido, e permanece único', async () => {
+  const now = new Date(2026, 11, 21, 12);
+  let wallet = EMPTY_PROGRESS;
+  const applyLikeStart = (earned) => {
+    const multiplier = dailyClaimMultiplier(true, earned);
+    if (multiplier === null) return 0;
+    const settled = claimDaily(wallet, now, multiplier);
+    wallet = settled.progress;
+    return settled.coins;
+  };
+  const denied = setup();
+  await denied.ctrl.preload();
+  denied.ads[0].emit(EV.LOADED);
+  const bad = denied.ctrl.show('qa');
+  await flush();
+  denied.ads[0].emit(EV.EARNED_REWARD, { type: 'coins', amount: 0 });
+  denied.ads[0].emit(EV.CLOSED);
+  assert.equal(applyLikeStart(await bad), 0);
+  assert.equal(wallet.coins, 0);
+  assert.equal(canClaimDaily(wallet, now), true);
+  const valid = setup();
+  await valid.ctrl.preload();
+  valid.ads[0].emit(EV.LOADED);
+  let settled = false;
+  const good = valid.ctrl.show('qa').then(v => { settled = true; return v; });
+  await flush();
+  valid.ads[0].emit(EV.EARNED_REWARD, { type: 'coins', amount: 1 });
+  valid.ads[0].emit(EV.EARNED_REWARD, { type: 'coins', amount: 1 });
+  await flush();
+  assert.equal(settled, false);
+  assert.equal(wallet.coins, 0);
+  valid.ads[0].emit(EV.CLOSED);
+  valid.ads[0].emit(EV.CLOSED);
+  assert.equal(applyLikeStart(await good), 40);
+  assert.equal(wallet.coins, 40);
+  assert.equal(canClaimDaily(wallet, now), false);
+  assert.equal(applyLikeStart(true), 0);
+  assert.equal(wallet.coins, 40);
+  assert.equal(valid.kinds().filter(k => k === 'reward').length, 1);
+  assert.equal(valid.kinds().filter(k => k === 'closed').length, 1);
 });

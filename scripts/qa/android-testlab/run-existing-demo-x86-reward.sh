@@ -77,6 +77,11 @@ with zipfile.ZipFile(io.BytesIO(a)) as apk:
     bundle=apk.read('assets/index.android.bundle')
     publishers=set(re.findall(rb'ca-app-pub-(\d{16})[~/]\d+',bundle))
     assert publishers=={b'3940256099942544'}, "Non-demo app bundle; do not install"
+    assert b"TOQUE_QA_REWARD_SDK" in bundle and b"sdk_earned_emitted" in bundle, "Runner requires the new diagnostic app APK"
+with zipfile.ZipFile(io.BytesIO(b)) as test:
+    dex = [test.read(n) for n in test.namelist() if re.fullmatch(r"classes(?:[0-9]+)?\.dex", n)]
+    markers = (b"DEMO_EARNED_LABEL_VISIBLE", b"DEMO_NAMED_CLOSE_VISIBLE", b"DEMO_SAFE_CLOSE_GATE_REACHED")
+    assert dex and all(any(marker in part for part in dex) for marker in markers), "Runner requires the new diagnostic instrumentation APK"
 for name,data,expected in [('app.apk',a,sys.argv[2]),('instrumentation.apk',b,sys.argv[3])]:
     assert hashlib.sha256(data).hexdigest()==expected, "Exact build artifact hash mismatch: "+name
     (w/name).write_bytes(data)
@@ -105,11 +110,15 @@ set +e
 timeout 200 adb -s "$SERIAL" shell am instrument -w -e class "$TEST_CLASS#c_voluntaryRewardShowsCreditOnlyAfterSdk" "$TEST_PACKAGE/androidx.test.runner.AndroidJUnitRunner" | tee "$WORK/test.txt"
 runner_status=${PIPESTATUS[0]}
 set -e
-adb -s "$SERIAL" logcat -d -s 'ToqueDemoSmoke:I' '*:S' > "$WORK/reward.log"
-grep -E 'EXPLICIT_APP_OPT_IN_OK|EXPLICIT_COMPLETED_DEMO_CLOSE_OK|DEMO_REWARD_EXACT_40_NO_SECOND_CTA_OK|[A-Z_]*INCONCLUSIVE' "$WORK/reward.log" || true
+# Filter before storing: no raw SDK log lines, payloads, IDs or process metadata.
+adb -s "$SERIAL" logcat -d -s 'ToqueDemoSmoke:I' 'ReactNativeJS:I' '*:S' | sed -nE \
+  -e 's/.*((EXPLICIT_APP_OPT_IN_OK|EXPLICIT_COMPLETED_DEMO_CLOSE_OK|DEMO_EARNED_LABEL_VISIBLE|DEMO_NAMED_CLOSE_VISIBLE|DEMO_SAFE_CLOSE_GATE_REACHED|DEMO_REWARD_EXACT_40_NO_SECOND_CTA_OK|MENU_OR_PRIVACY_GATE_INCONCLUSIVE|DAILY_BASE_ACTION_NOT_OBSERVED|REWARDED_OPT_IN_NOT_OBSERVED|REWARDED_OPT_IN_NOT_CLICKABLE|REWARD_UNAVAILABLE_ALERT_NOT_DISMISSED|REWARD_NO_FILL_ZERO_AND_CTA_STILL_AVAILABLE|REWARD_INCOMPLETE_ZERO_AND_CTA_STILL_AVAILABLE|REWARDED_SDK_COMPLETION_OR_EXPLICIT_CLOSE_NOT_OBSERVED))$/\1/p' \
+  -e 's/.*(\[TOQUE_QA_REWARD_SDK\] (request|loaded|load_failed|load_timeout|show_requested|show_unavailable|show_failed|opened|sdk_show_called|sdk_earned_emitted|reward|closed|eligible_on_close|not_eligible_on_close))$/\1/p' > "$WORK/reward.log"
+cat "$WORK/reward.log"
 [[ "$runner_status" == 0 ]]
 grep -F 'OK (1 test)' "$WORK/test.txt"
-! grep -q 'INCONCLUSIVE' "$WORK/reward.log"
 grep -qF 'EXPLICIT_APP_OPT_IN_OK' "$WORK/reward.log"
+grep -qF '[TOQUE_QA_REWARD_SDK] reward' "$WORK/reward.log"
+grep -qF '[TOQUE_QA_REWARD_SDK] eligible_on_close' "$WORK/reward.log"
 grep -qF 'DEMO_REWARD_EXACT_40_NO_SECOND_CTA_OK' "$WORK/reward.log"
 echo TOQUE_DEMO_REAL_REWARD_GATE_PASSED

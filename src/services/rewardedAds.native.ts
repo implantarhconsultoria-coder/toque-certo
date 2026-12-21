@@ -16,6 +16,20 @@ export function rewardedAdsAvailable(): boolean {
 export const usingTestAds = process.env.EXPO_PUBLIC_ADS_QA_ONLY === '1' &&
   process.env.EXPO_PUBLIC_ADS_ENABLED === 'true' && process.env.EXPO_PUBLIC_ADMOB_USE_TEST_IDS === '1';
 
+const qaRewardDiagnosticsEnabled = Platform.OS === 'android' && usingTestAds &&
+  process.env.EXPO_PUBLIC_AD_DIAGNOSTICS === '1';
+const qaRewardCategories: ReadonlySet<string> = new Set([
+  'request', 'loaded', 'load_failed', 'load_timeout',
+  'show_requested', 'show_unavailable', 'show_failed', 'opened', 'reward', 'closed',
+  'sdk_show_called', 'sdk_earned_emitted', 'eligible_on_close', 'not_eligible_on_close',
+]);
+
+/** Local QA markers only. Never include ad events for impression/click, IDs or SDK payloads. */
+function qaRewardTrace(category: string): void {
+  if (!qaRewardDiagnosticsEnabled || !qaRewardCategories.has(category)) return;
+  try { console.info('[TOQUE_QA_REWARD_SDK] ' + category); } catch { /* no gameplay effect */ }
+}
+
 function sdk(): any {
   return require('react-native-google-mobile-ads');
 }
@@ -138,7 +152,16 @@ function getController(): RewardedController {
     // Forçar anúncios não personalizados para todos reduzia o leilão e o eCPM.
     createAd: () => {
       if (privacyEditing || !consentAllowed) throw new Error('consentimento-pendente');
-      return ads.RewardedAd.createForAdRequest(adUnitId);
+      const nativeAd = ads.RewardedAd.createForAdRequest(adUnitId);
+      if (!qaRewardDiagnosticsEnabled) return nativeAd;
+      return {
+        load: () => nativeAd.load(),
+        show: () => { qaRewardTrace('sdk_show_called'); return nativeAd.show(); },
+        addAdEventListener: (type: string, listener: (payload?: unknown) => void) => nativeAd.addAdEventListener(type, (payload: unknown) => {
+          if (type === ads.RewardedAdEventType.EARNED_REWARD) qaRewardTrace('sdk_earned_emitted');
+          listener(payload);
+        }),
+      };
     },
     events: {
       LOADED: ads.RewardedAdEventType.LOADED,
@@ -153,9 +176,10 @@ function getController(): RewardedController {
     prepare,
     toMicros,
     newId,
-    record: (kind: AdEventKind, adInstanceId: string, extras?: RecordExtras) => recordAdEvent({
-      kind, adInstanceId, format: 'rewarded', platform, adUnitId, test: usingTestAds, ...extras,
-    }),
+    record: (kind: AdEventKind, adInstanceId: string, extras?: RecordExtras) => {
+      qaRewardTrace(kind);
+      recordAdEvent({ kind, adInstanceId, format: 'rewarded', platform, adUnitId, test: usingTestAds, ...extras });
+    },
     onUserFacingFailure: reportFailure,
   });
   return controller;
@@ -178,7 +202,9 @@ export function preloadRewardedAd(placement?: string): void {
 export async function showRewardedAd(placement = 'desconhecido'): Promise<boolean> {
   if (!rewardedAdsAvailable()) return false;
   try {
-    return await getController().show(placement);
+    const eligible = await getController().show(placement);
+    qaRewardTrace(eligible ? 'eligible_on_close' : 'not_eligible_on_close');
+    return eligible;
   } catch (error) {
     reportFailure('inicializacao', error);
     // Sem SDK ou sem anúncio disponível: não bloquear o jogo e não dar recompensa.
