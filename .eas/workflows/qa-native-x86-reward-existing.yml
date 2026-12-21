@@ -1,0 +1,33 @@
+name: Toque Certo Android x86 - native demo opt-in rewarded only
+on:
+  workflow_dispatch:
+    inputs:
+      build_id:
+        type: string
+        required: true
+      app_sha:
+        type: string
+        required: true
+      test_sha:
+        type: string
+        required: true
+permissions:
+  account:
+    role: runner
+jobs:
+  toque_native_demo_reward:
+    name: Toque x86 QA only - explicit app opt-in, no creative touch
+    environment: preview
+    image: sdk-57
+    runs_on: linux-medium-nested-virtualization
+    env:
+      EXPO_NO_DOTENV: '1'
+      EXPO_NO_TELEMETRY: '1'
+      QA_BUILD_ID: ${{ inputs.build_id }}
+      QA_APP_SHA: ${{ inputs.app_sha }}
+      QA_TEST_SHA: ${{ inputs.test_sha }}
+    steps:
+      - uses: eas/checkout
+      - uses: eas/install_node_modules
+      - name: Assert signed QA APK pair and run one finite rewarded test
+        run: timeout 8m bash scripts/qa/android-testlab/run-existing-demo-x86-reward.sh
