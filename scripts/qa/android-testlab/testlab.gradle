@@ -1,0 +1,39 @@
+// Applied only to Expo's freshly generated android/app for the dedicated Firebase demo build.
+def allowedEasTestLab = System.getenv("EAS_BUILD") == "true" &&
+    System.getenv("EAS_BUILD_RUNNER") == "eas-build" &&
+    System.getenv("EAS_BUILD_PLATFORM") == "android" &&
+    System.getenv("EAS_BUILD_PROFILE") == "android-cohort-testlab" &&
+    System.getenv("TOQUE_EAS_TESTLAB") == "1"
+if (System.getenv("TOQUE_PUBLIC_QA_JOB") != "true" && !allowedEasTestLab) {
+    throw new GradleException("QA Android instrumentation opt-in is required.")
+}
+android {
+    defaultConfig {
+        testApplicationId "com.implanta.toquecerto.qa.test"
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+    }
+    // Use the standalone release variant so React Native's BuildConfig.DEBUG cannot enable Metro.
+    // This is NOT a store build: identity/units are QA and both APKs use the generated debug cert.
+    buildTypes {
+        release {
+            signingConfig signingConfigs.debug
+            minifyEnabled false
+        }
+    }
+    testBuildType "release"
+}
+dependencies {
+    androidTestImplementation "androidx.test:runner:1.6.2"
+    androidTestImplementation "androidx.test.ext:junit:1.2.1"
+    androidTestImplementation "androidx.test.uiautomator:uiautomator:2.3.0"
+}
+
+if (allowedEasTestLab) {
+    tasks.register("toqueVerifyAndStageTestLab", Exec) {
+        dependsOn("assembleRelease", "assembleReleaseAndroidTest")
+        workingDir(rootProject.projectDir.parentFile)
+        commandLine("bash", "scripts/qa/android-testlab/eas-stage-testlab-pair.sh")
+        // The dedicated fresh job must not reuse stale output from either APK.
+        outputs.upToDateWhen { false }
+    }
+}

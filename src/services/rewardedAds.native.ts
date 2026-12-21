@@ -23,7 +23,7 @@ function sdk(): any {
 /** Banner shares the same UMP/ATT/SDK gate as rewarded; web never reaches it. */
 export async function prepareDemoBanner(): Promise<typeof import('react-native-google-mobile-ads') | null> {
   if (!rewardedAdsAvailable()) return null;
-  try { return await prepare() && !privacyEditing ? sdk() : null; }
+  try { return await prepare() && !privacyEditing && consentAllowed ? sdk() : null; }
   catch { return null; }
 }
 
@@ -59,40 +59,68 @@ async function requestTrackingIfNeeded(): Promise<void> {
   }
 }
 
-let initialized = false;
+let sdkInitialized = false;
 let privacyEditing = false;
+let refreshConsent = true;
+let consentAllowed = false;
+let nextConsentAttemptAt = 0;
+let privacyEpoch = 0;
 let preparing: Promise<boolean> | null = null;
+const bannerInvalidation = new Set<() => void>();
 
-/** Consentimento UMP → ATT → configuração → inicialização, uma vez por sessão. */
+/** An already mounted native banner must disappear when consent changes. */
+export function onBannerConsentInvalidated(listener: () => void): () => void {
+  bannerInvalidation.add(listener);
+  return () => { bannerInvalidation.delete(listener); };
+}
+
+function revokeBannerDisplay(): void {
+  for (const listener of bannerInvalidation) {
+    try { listener(); } catch { /* other consumers must still be invalidated */ }
+  }
+}
+
+function stillAllowed(epoch: number): boolean {
+  return !privacyEditing && epoch === privacyEpoch;
+}
+
+/** Revalidate UMP on each new placement; never treat SDK init as consent. */
 function prepare(): Promise<boolean> {
-  if (privacyEditing) return Promise.resolve(false);
-  if (initialized) return Promise.resolve(true);
+  if (privacyEditing || Date.now() < nextConsentAttemptAt) return Promise.resolve(false);
   if (preparing) return preparing;
+  const epoch = privacyEpoch;
   preparing = (async () => {
     const ads = sdk();
-    let canRequest = false;
     try {
-      const consent = await ads.AdsConsent.gatherConsent();
-      canRequest = consent.canRequestAds === true;
-    } catch (consentError) {
-      // Só permite o anúncio se o SDK ainda reconhecer consentimento anterior válido.
-      try {
-        const cached = await ads.AdsConsent.getConsentInfo();
-        canRequest = cached.canRequestAds === true;
-      } catch { /* preserva o erro original */ }
-      if (!canRequest) throw consentError;
+      const consent = refreshConsent
+        ? await ads.AdsConsent.gatherConsent()
+        : await ads.AdsConsent.getConsentInfo();
+      if (!stillAllowed(epoch)) return false;
+      refreshConsent = false;
+      consentAllowed = consent.canRequestAds === true;
+      if (!consentAllowed) {
+        revokeBannerDisplay();
+        controller?.invalidate();
+        return false;
+      }
+      if (sdkInitialized) return true;
+      await requestTrackingIfNeeded();
+      if (!stillAllowed(epoch)) return false;
+      // Demo units are already test ads: do not put device identifiers in this bundle.
+      await ads.default().initialize();
+      sdkInitialized = true;
+      return stillAllowed(epoch);
+    } catch (error) {
+      if (stillAllowed(epoch)) {
+        // Fail closed on an unverified choice; do not reuse status after a failed refresh.
+        refreshConsent = true;
+        consentAllowed = false;
+        nextConsentAttemptAt = Date.now() + 15_000;
+        revokeBannerDisplay();
+        controller?.invalidate();
+      }
+      throw error;
     }
-    if (!canRequest) return false;
-    await requestTrackingIfNeeded();
-    const testDevices = (process.env.EXPO_PUBLIC_ADMOB_TEST_DEVICE_IDS || '')
-      .split(',').map((s: string) => s.trim()).filter(Boolean);
-    if (testDevices.length) {
-      // Aparelhos do desenvolvedor recebem anúncios de teste mesmo em build de produção.
-      await ads.default().setRequestConfiguration({ testDeviceIdentifiers: testDevices });
-    }
-    await ads.default().initialize();
-    initialized = true;
-    return true;
   })().finally(() => { preparing = null; });
   return preparing;
 }
@@ -108,7 +136,10 @@ function getController(): RewardedController {
   controller = new RewardedController({
     // Sem requestNonPersonalizedAdsOnly: o SDK aplica a escolha registrada pelo UMP (TCF).
     // Forçar anúncios não personalizados para todos reduzia o leilão e o eCPM.
-    createAd: () => ads.RewardedAd.createForAdRequest(adUnitId),
+    createAd: () => {
+      if (privacyEditing || !consentAllowed) throw new Error('consentimento-pendente');
+      return ads.RewardedAd.createForAdRequest(adUnitId);
+    },
     events: {
       LOADED: ads.RewardedAdEventType.LOADED,
       EARNED_REWARD: ads.RewardedAdEventType.EARNED_REWARD,
@@ -159,17 +190,24 @@ export async function showRewardedAd(placement = 'desconhecido'): Promise<boolea
 export async function showAdPrivacyOptions(): Promise<void> {
   if (!rewardedAdsAvailable() || privacyEditing || controller?.status().presenting) return;
   privacyEditing = true;
+  privacyEpoch++;
+  refreshConsent = true;
+  consentAllowed = false;
+  nextConsentAttemptAt = 0;
+  revokeBannerDisplay();
+  controller?.invalidate();
   try {
     // Evita concorrer com a solicitação inicial de consentimento.
     if (preparing) await preparing.catch(() => false);
     const ads = sdk();
     const info = await ads.AdsConsent.getConsentInfo();
     if (info.privacyOptionsRequirementStatus !== 'REQUIRED') {
-      Alert.alert('Privacidade dos anúncios', 'Não há opções adicionais exigidas para sua região neste momento.');
+      const message = info.privacyOptionsRequirementStatus === 'NOT_REQUIRED'
+        ? 'Não há opções adicionais exigidas para sua região neste momento.'
+        : 'Não foi possível confirmar suas opções de privacidade. Tente novamente.';
+      Alert.alert('Privacidade dos anúncios', message);
       return;
     }
-    controller?.invalidate();
-    initialized = false;
     await ads.AdsConsent.showPrivacyOptionsForm();
   } catch (error) {
     reportFailure('privacidade', error);

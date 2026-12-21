@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { AppState, StyleSheet, Text, View } from 'react-native';
 import { demoBannerCanMount, HOME_HORIZONTAL_GUTTER } from '../services/demoAdsUi';
-import { prepareDemoBanner } from '../services/rewardedAds.native';
+import { onBannerConsentInvalidated, prepareDemoBanner } from '../services/rewardedAds.native';
 
 type AdsModule = typeof import('react-native-google-mobile-ads');
 
@@ -32,8 +32,18 @@ function ActiveFooter() {
   const [loaded, setLoaded] = useState(false);
   useEffect(() => {
     let mounted = true;
-    void prepareDemoBanner().then(ready => { if (mounted) setSdk(ready); });
-    return () => { mounted = false; };
+    let invalidated = false;
+    const unsubscribe = onBannerConsentInvalidated(() => {
+      invalidated = true;
+      if (mounted) {
+        setSdk(null);
+        setLoaded(false);
+      }
+    });
+    void prepareDemoBanner().then(ready => {
+      if (mounted && !invalidated) setSdk(ready);
+    });
+    return () => { mounted = false; unsubscribe(); };
   }, []);
 
   if (!sdk || failed) return null;

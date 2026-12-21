@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "build:web": "expo export --platform web",
     "test:logic": "node --experimental-strip-types --test tests/*.test.mjs",
-    "preflight:ads": "node scripts/ads-preflight.mjs"
+    "preflight:ads": "node scripts/ads-preflight.mjs",
+    "eas-build-post-install": "bash scripts/qa/android-testlab/eas-post-install-testlab.sh"
   },
   "dependencies": {
     "@expo/metro-runtime": "~57.0.16",

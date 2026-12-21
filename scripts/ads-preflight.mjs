@@ -30,7 +30,7 @@ if (!app.plugins.some(p => (Array.isArray(p) ? p[0] : p) === 'expo-tracking-tran
 if (/ca-app-pub-\d/.test(native) || !native.includes('ads.TestIds.REWARDED')) errors.push('Runtime QA deve usar somente IDs demo do SDK, sem fallback.');
 if (/requestNonPersonalizedAdsOnly\s*:\s*true/.test(native)) errors.push('Anúncios não personalizados forçados para todos.');
 
-const demoProfiles = new Set(['ads-validation', 'ads-validation-ios']);
+const demoProfiles = new Set(['ads-validation', 'ads-validation-ios', 'android-cohort-testlab']);
 for (const [name, profile] of Object.entries(eas.build ?? {})) {
   if (demoProfiles.has(name)) continue;
   const env = profile.env ?? {};
@@ -53,6 +53,28 @@ for (const name of demoProfiles) {
   }
   if (eas.build?.[name]?.distribution !== 'internal') errors.push(`Perfil ${name} deve manter distribuição interna.`);
   if (eas.build?.[name]?.autoIncrement === true) errors.push(`Perfil ${name} não deve incrementar versão compartilhada.`);
+}
+
+const ftl = eas.build?.['android-cohort-testlab'];
+const ftlDir = 'android/app/build/outputs/toque-testlab-verified';
+if (ftl?.android?.withoutCredentials !== true || ftl.android.buildType !== 'apk' ||
+    ftl.android.gradleCommand !== ':app:toqueVerifyAndStageTestLab -PreactNativeArchitectures=arm64-v8a' ||
+    ftl.android.applicationArchivePath !== ftlDir + '/Toque-Certo-QA-arm64.apk' ||
+    JSON.stringify(ftl.android.buildArtifactPaths) !== JSON.stringify([
+      ftlDir + '/Toque-Certo-QA-arm64.apk', ftlDir + '/Toque-Certo-QA-instrumentation.apk', ftlDir + '/SHA256SUMS',
+    ]) ||
+    ftl.environment !== 'preview' || ftl.autoIncrement !== false || ftl.cache?.disabled !== true ||
+    ftl.env?.TOQUE_EAS_TESTLAB !== '1' || ftl.env.EXPO_NO_DOTENV !== '1' ||
+    ftl.config != null || ftl.ios != null || ftl.channel != null ||
+    ftl.resourceClass != null || ftl.android.resourceClass != null ||
+    ftl.android.image !== 'sdk-57' || ftl.android.keystoreName != null ||
+    ftl.uploadSourceMaps !== false || eas.submit?.['android-cohort-testlab'] != null) {
+  errors.push('O perfil Test Lab Android deve gerar apenas o par QA com checksums, sem credenciais nem envio.');
+}
+for (const [name, profile] of Object.entries(eas.build ?? {})) {
+  if (name !== 'android-cohort-testlab' && profile.env?.TOQUE_EAS_TESTLAB != null) {
+    errors.push('Ativação do pipeline de instrumentos fora do perfil Android QA.');
+  }
 }
 
 if (errors.length) {

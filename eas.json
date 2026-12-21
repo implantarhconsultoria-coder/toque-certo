@@ -58,6 +58,37 @@
         "EXPO_PUBLIC_ADS_ENABLED": "true",
         "EXPO_PUBLIC_AD_TELEMETRY_REMOTE": "0"
       }
+    },
+    "android-cohort-testlab": {
+      "distribution": "internal",
+      "environment": "preview",
+      "autoIncrement": false,
+      "uploadSourceMaps": false,
+      "cache": {
+        "disabled": true
+      },
+      "env": {
+        "EXPO_PUBLIC_ADMOB_USE_TEST_IDS": "1",
+        "EXPO_PUBLIC_AD_DIAGNOSTICS": "1",
+        "EXPO_PUBLIC_ADS_QA_ONLY": "1",
+        "EXPO_PUBLIC_ADS_ENABLED": "true",
+        "EXPO_PUBLIC_AD_TELEMETRY_REMOTE": "0",
+        "TOQUE_EAS_TESTLAB": "1",
+        "EXPO_NO_DOTENV": "1",
+        "EXPO_NO_TELEMETRY": "1"
+      },
+      "android": {
+        "image": "sdk-57",
+        "buildType": "apk",
+        "withoutCredentials": true,
+        "gradleCommand": ":app:toqueVerifyAndStageTestLab -PreactNativeArchitectures=arm64-v8a",
+        "applicationArchivePath": "android/app/build/outputs/toque-testlab-verified/Toque-Certo-QA-arm64.apk",
+        "buildArtifactPaths": [
+          "android/app/build/outputs/toque-testlab-verified/Toque-Certo-QA-arm64.apk",
+          "android/app/build/outputs/toque-testlab-verified/Toque-Certo-QA-instrumentation.apk",
+          "android/app/build/outputs/toque-testlab-verified/SHA256SUMS"
+        ]
+      }
     }
   },
   "submit": {
