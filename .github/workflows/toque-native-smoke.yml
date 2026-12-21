@@ -32,6 +32,21 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: "24"
+      - name: Locate preinstalled Android SDK CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$sdk_root"
+          for dir in "$sdk_root"/cmdline-tools/latest/bin "$sdk_root"/cmdline-tools/*/bin; do
+            if [ -x "$dir/sdkmanager" ] && [ -x "$dir/avdmanager" ]; then
+              printf '%s\n' "$dir" >> "$GITHUB_PATH"
+              printf 'Android SDK CLI: %s\n' "$dir"
+              exit 0
+            fi
+          done
+          echo 'Preinstalled Android SDK command-line tools not found' >&2
+          exit 1
       - name: Source guard and build the x86_64 QA APK
         shell: bash
         run: |
@@ -104,7 +119,7 @@ jobs:
           if-no-files-found: ignore
 
   ios-launch:
-    if: github.repository == 'implantarhconsultoria-coder/toque-certo' && github.event.repository.private == false && github.ref == 'refs/heads/qa/toque-banner-v4-20261221'
+    if: github.repository == 'implantarhconsultoria-coder/toque-certo' && github.event.repository.private == false && github.ref == 'refs/heads/qa/toque-banner-v4-20261221' && !contains(github.event.head_commit.message, '[android only]')
     runs-on: macos-26
     timeout-minutes: 45
     steps:
