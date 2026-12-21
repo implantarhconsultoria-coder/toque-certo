@@ -1,4 +1,4 @@
-name: Toque Certo Android x86 - native demo opt-in rewarded only
+name: Toque Certo Android x86 - one-shot exact +40 demo proof
 on:
   workflow_dispatch:
     inputs:
@@ -6,6 +6,9 @@ on:
         type: string
         required: true
       app_sha:
+        type: string
+        required: true
+      archive_sha:
         type: string
         required: true
       test_sha:
@@ -25,6 +28,7 @@ jobs:
       EXPO_NO_TELEMETRY: '1'
       QA_BUILD_ID: ${{ inputs.build_id }}
       QA_APP_SHA: ${{ inputs.app_sha }}
+      QA_ARCHIVE_SHA: ${{ inputs.archive_sha }}
       QA_TEST_SHA: ${{ inputs.test_sha }}
     steps:
       - uses: eas/checkout
