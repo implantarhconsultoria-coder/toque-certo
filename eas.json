@@ -75,16 +75,17 @@
         "EXPO_PUBLIC_AD_TELEMETRY_REMOTE": "0",
         "TOQUE_EAS_TESTLAB": "1",
         "EXPO_NO_DOTENV": "1",
-        "EXPO_NO_TELEMETRY": "1"
+        "EXPO_NO_TELEMETRY": "1",
+        "TOQUE_QA_ABI": "x86_64"
       },
       "android": {
         "image": "sdk-57",
         "buildType": "apk",
         "withoutCredentials": true,
-        "gradleCommand": ":app:toqueVerifyAndStageTestLab -PreactNativeArchitectures=arm64-v8a",
-        "applicationArchivePath": "android/app/build/outputs/toque-testlab-verified/Toque-Certo-QA-arm64.apk",
+        "gradleCommand": ":app:toqueVerifyAndStageTestLab -PreactNativeArchitectures=x86_64",
+        "applicationArchivePath": "android/app/build/outputs/toque-testlab-verified/Toque-Certo-QA-x86_64.apk",
         "buildArtifactPaths": [
-          "android/app/build/outputs/toque-testlab-verified/Toque-Certo-QA-arm64.apk",
+          "android/app/build/outputs/toque-testlab-verified/Toque-Certo-QA-x86_64.apk",
           "android/app/build/outputs/toque-testlab-verified/Toque-Certo-QA-instrumentation.apk",
           "android/app/build/outputs/toque-testlab-verified/SHA256SUMS"
         ]

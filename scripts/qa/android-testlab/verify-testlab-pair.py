@@ -4,7 +4,10 @@ import subprocess
 import sys
 import zipfile
 
-aapt, signer, app, test = sys.argv[1:]
+aapt, signer, app, test = sys.argv[1:5]
+abi = sys.argv[5] if len(sys.argv) == 6 else "arm64-v8a"
+if abi not in {"arm64-v8a", "x86_64"}:
+    raise SystemExit("UNKNOWN_QA_ABI")
 demo = b"ca-app-pub-3940256099942544"
 demo_android_app_id = demo + b"~3347511713"
 app_id = "com.implanta.toquecerto.qa"
@@ -78,7 +81,8 @@ def ads_literals_safe(name, data):
 with zipfile.ZipFile(app) as apk:
     require(apk.testzip() is None, "APP_BAD_ZIP_CRC")
     names = set(apk.namelist())
-    require("lib/arm64-v8a/libhermesvm.so" in names, "NO_ARM64_HERMES")
+    require(f"lib/{abi}/libhermesvm.so" in names, "EXPECTED_QA_ABI_HERMES_MISSING")
+    require(f"lib/{abi}/libreactnative.so" in names, "EXPECTED_QA_ABI_REACT_NATIVE_MISSING")
     require("assets/index.android.bundle" in names, "NO_EMBEDDED_METRO_BUNDLE")
     bundle = apk.read("assets/index.android.bundle")
     require(bundle[:8] == bytes.fromhex("c61fbc03c103191f"), "NO_EMBEDDED_HERMES_BYTECODE")
@@ -88,4 +92,4 @@ with zipfile.ZipFile(app) as apk:
     require(ads_literals_safe("AndroidManifest.xml", app_xml.encode()), "NON_DEMO_MANIFEST_ID")
 with zipfile.ZipFile(test) as apk:
     require(apk.testzip() is None and "classes.dex" in apk.namelist(), "TEST_APK_INVALID")
-print("TOQUE_ANDROID_PAIR identity=qa androidRunner=ok signer=matched arm64=ok hermes=embedded ads=demo")
+print(f"TOQUE_ANDROID_PAIR identity=qa androidRunner=ok signer=matched abi={abi} hermes=embedded ads=demo")
