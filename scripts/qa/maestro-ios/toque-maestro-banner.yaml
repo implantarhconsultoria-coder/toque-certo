@@ -1,0 +1,14 @@
+appId: com.implanta.toquecerto.qa
+name: Toque v4 - banner demo callback
+---
+- launchApp
+- tapOn:
+    text: "(?i)^(Ask App Not to Track|Pedir ao App para Não Rastrear|Não Permitir Rastreamento)$"
+    optional: true
+    retryTapIfNoChange: false
+- scrollUntilVisible:
+    element:
+      text: "^PUBLICIDADE · TESTE$"
+    direction: DOWN
+    timeout: 55000
+- assertVisible: "^PUBLICIDADE · TESTE$"

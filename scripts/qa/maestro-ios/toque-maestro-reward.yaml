@@ -1,0 +1,38 @@
+appId: com.implanta.toquecerto.qa
+name: Toque v4 - voluntario e credito demo
+---
+- launchApp
+- scrollUntilVisible:
+    element:
+      text: "^.*BÔNUS DIÁRIO: 20 MOEDAS$"
+    direction: DOWN
+    timeout: 18000
+- assertVisible: "^.*BÔNUS DIÁRIO: 20 MOEDAS$"
+- assertNotVisible: '^\+40 MOEDAS.*$'
+- tapOn:
+    text: "^.*PEGAR EM DOBRO$"
+    retryTapIfNoChange: false
+- extendedWaitUntil:
+    visible:
+      text: '(?i)^(Reward granted[.!]?|Reward earned[.!]?|Recompensa ganha[.!]?|Recompensa concedida[.!]?|\+40 MOEDAS · SEQUÊNCIA 1 DIA\(S\).*)$'
+    timeout: 70000
+- runFlow:
+    when:
+      visible:
+        text: "(?i)^(Reward granted[.!]?|Reward earned[.!]?|Recompensa ganha[.!]?|Recompensa concedida[.!]?)$"
+    commands:
+      - tapOn:
+          text: "(?i)^(Close ad|Fechar anúncio)$"
+          retryTapIfNoChange: false
+- extendedWaitUntil:
+    visible:
+      text: '^\+40 MOEDAS · SEQUÊNCIA 1 DIA\(S\).*$'
+    timeout: 20000
+- assertNotVisible: "^.*PEGAR EM DOBRO$"
+- stopApp
+- launchApp
+- extendedWaitUntil:
+    visible:
+      text: '^.*🪙\s*40\s*$'
+    timeout: 25000
+- assertNotVisible: "^.*PEGAR EM DOBRO$"

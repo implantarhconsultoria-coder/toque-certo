@@ -1,0 +1,315 @@
+diff --git a/src/services/rewardedAds.native.ts b/src/services/rewardedAds.native.ts
+--- a/src/services/rewardedAds.native.ts
++++ b/src/services/rewardedAds.native.ts
+@@ -23,7 +23,7 @@
+ /** Banner shares the same UMP/ATT/SDK gate as rewarded; web never reaches it. */
+ export async function prepareDemoBanner(): Promise<typeof import('react-native-google-mobile-ads') | null> {
+   if (!rewardedAdsAvailable()) return null;
+-  try { return await prepare() && !privacyEditing ? sdk() : null; }
++  try { return await prepare() && !privacyEditing && consentAllowed ? sdk() : null; }
+   catch { return null; }
+ }
+ 
+@@ -59,40 +59,68 @@
+   }
+ }
+ 
+-let initialized = false;
++let sdkInitialized = false;
+ let privacyEditing = false;
++let refreshConsent = true;
++let consentAllowed = false;
++let nextConsentAttemptAt = 0;
++let privacyEpoch = 0;
+ let preparing: Promise<boolean> | null = null;
+-
+-/** Consentimento UMP → ATT → configuração → inicialização, uma vez por sessão. */
++const bannerInvalidation = new Set<() => void>();
++
++/** An already mounted native banner must disappear when consent changes. */
++export function onBannerConsentInvalidated(listener: () => void): () => void {
++  bannerInvalidation.add(listener);
++  return () => { bannerInvalidation.delete(listener); };
++}
++
++function revokeBannerDisplay(): void {
++  for (const listener of bannerInvalidation) {
++    try { listener(); } catch { /* other consumers must still be invalidated */ }
++  }
++}
++
++function stillAllowed(epoch: number): boolean {
++  return !privacyEditing && epoch === privacyEpoch;
++}
++
++/** Revalidate UMP on each new placement; never treat SDK init as consent. */
+ function prepare(): Promise<boolean> {
+-  if (privacyEditing) return Promise.resolve(false);
+-  if (initialized) return Promise.resolve(true);
++  if (privacyEditing || Date.now() < nextConsentAttemptAt) return Promise.resolve(false);
+   if (preparing) return preparing;
++  const epoch = privacyEpoch;
+   preparing = (async () => {
+     const ads = sdk();
+-    let canRequest = false;
+     try {
+-      const consent = await ads.AdsConsent.gatherConsent();
+-      canRequest = consent.canRequestAds === true;
+-    } catch (consentError) {
+-      // Só permite o anúncio se o SDK ainda reconhecer consentimento anterior válido.
+-      try {
+-        const cached = await ads.AdsConsent.getConsentInfo();
+-        canRequest = cached.canRequestAds === true;
+-      } catch { /* preserva o erro original */ }
+-      if (!canRequest) throw consentError;
++      const consent = refreshConsent
++        ? await ads.AdsConsent.gatherConsent()
++        : await ads.AdsConsent.getConsentInfo();
++      if (!stillAllowed(epoch)) return false;
++      refreshConsent = false;
++      consentAllowed = consent.canRequestAds === true;
++      if (!consentAllowed) {
++        revokeBannerDisplay();
++        controller?.invalidate();
++        return false;
++      }
++      if (sdkInitialized) return true;
++      await requestTrackingIfNeeded();
++      if (!stillAllowed(epoch)) return false;
++      // Demo units are already test ads: do not put device identifiers in this bundle.
++      await ads.default().initialize();
++      sdkInitialized = true;
++      return stillAllowed(epoch);
++    } catch (error) {
++      if (stillAllowed(epoch)) {
++        // Fail closed on an unverified choice; do not reuse status after a failed refresh.
++        refreshConsent = true;
++        consentAllowed = false;
++        nextConsentAttemptAt = Date.now() + 15_000;
++        revokeBannerDisplay();
++        controller?.invalidate();
++      }
++      throw error;
+     }
+-    if (!canRequest) return false;
+-    await requestTrackingIfNeeded();
+-    const testDevices = (process.env.EXPO_PUBLIC_ADMOB_TEST_DEVICE_IDS || '')
+-      .split(',').map((s: string) => s.trim()).filter(Boolean);
+-    if (testDevices.length) {
+-      // Aparelhos do desenvolvedor recebem anúncios de teste mesmo em build de produção.
+-      await ads.default().setRequestConfiguration({ testDeviceIdentifiers: testDevices });
+-    }
+-    await ads.default().initialize();
+-    initialized = true;
+-    return true;
+   })().finally(() => { preparing = null; });
+   return preparing;
+ }
+@@ -108,7 +136,10 @@
+   controller = new RewardedController({
+     // Sem requestNonPersonalizedAdsOnly: o SDK aplica a escolha registrada pelo UMP (TCF).
+     // Forçar anúncios não personalizados para todos reduzia o leilão e o eCPM.
+-    createAd: () => ads.RewardedAd.createForAdRequest(adUnitId),
++    createAd: () => {
++      if (privacyEditing || !consentAllowed) throw new Error('consentimento-pendente');
++      return ads.RewardedAd.createForAdRequest(adUnitId);
++    },
+     events: {
+       LOADED: ads.RewardedAdEventType.LOADED,
+       EARNED_REWARD: ads.RewardedAdEventType.EARNED_REWARD,
+@@ -159,17 +190,24 @@
+ export async function showAdPrivacyOptions(): Promise<void> {
+   if (!rewardedAdsAvailable() || privacyEditing || controller?.status().presenting) return;
+   privacyEditing = true;
++  privacyEpoch++;
++  refreshConsent = true;
++  consentAllowed = false;
++  nextConsentAttemptAt = 0;
++  revokeBannerDisplay();
++  controller?.invalidate();
+   try {
+     // Evita concorrer com a solicitação inicial de consentimento.
+     if (preparing) await preparing.catch(() => false);
+     const ads = sdk();
+     const info = await ads.AdsConsent.getConsentInfo();
+     if (info.privacyOptionsRequirementStatus !== 'REQUIRED') {
+-      Alert.alert('Privacidade dos anúncios', 'Não há opções adicionais exigidas para sua região neste momento.');
++      const message = info.privacyOptionsRequirementStatus === 'NOT_REQUIRED'
++        ? 'Não há opções adicionais exigidas para sua região neste momento.'
++        : 'Não foi possível confirmar suas opções de privacidade. Tente novamente.';
++      Alert.alert('Privacidade dos anúncios', message);
+       return;
+     }
+-    controller?.invalidate();
+-    initialized = false;
+     await ads.AdsConsent.showPrivacyOptionsForm();
+   } catch (error) {
+     reportFailure('privacidade', error);
+diff --git a/src/components/AdFooter.native.tsx b/src/components/AdFooter.native.tsx
+--- a/src/components/AdFooter.native.tsx
++++ b/src/components/AdFooter.native.tsx
+@@ -1,7 +1,7 @@
+ import React, { useEffect, useState } from 'react';
+ import { AppState, StyleSheet, Text, View } from 'react-native';
+ import { demoBannerCanMount, HOME_HORIZONTAL_GUTTER } from '../services/demoAdsUi';
+-import { prepareDemoBanner } from '../services/rewardedAds.native';
++import { onBannerConsentInvalidated, prepareDemoBanner } from '../services/rewardedAds.native';
+ 
+ type AdsModule = typeof import('react-native-google-mobile-ads');
+ 
+@@ -32,8 +32,18 @@
+   const [loaded, setLoaded] = useState(false);
+   useEffect(() => {
+     let mounted = true;
+-    void prepareDemoBanner().then(ready => { if (mounted) setSdk(ready); });
+-    return () => { mounted = false; };
++    let invalidated = false;
++    const unsubscribe = onBannerConsentInvalidated(() => {
++      invalidated = true;
++      if (mounted) {
++        setSdk(null);
++        setLoaded(false);
++      }
++    });
++    void prepareDemoBanner().then(ready => {
++      if (mounted && !invalidated) setSdk(ready);
++    });
++    return () => { mounted = false; unsubscribe(); };
+   }, []);
+ 
+   if (!sdk || failed) return null;
+diff --git a/tests/ads-demo-isolation.test.mjs b/tests/ads-demo-isolation.test.mjs
+--- a/tests/ads-demo-isolation.test.mjs
++++ b/tests/ads-demo-isolation.test.mjs
+@@ -15,10 +15,13 @@
+ 
+ function mount(env, { platform = 'android', consent = true, choice = 'reward' } = {}) {
+   const log = [], sub = new Map(), ids = []; let loads = 0, shows = 0, sdkCalls = 0;
++  let allowed = consent, gatherOverride = null, privacyOverride = null, now = 1_000;
++  const info = () => ({canRequestAds:allowed,privacyOptionsRequirementStatus:'REQUIRED'});
+   const ads = {
+     AdsConsent: {
+-      gatherConsent: async () => { log.push('consent'); return {canRequestAds:consent}; },
+-      getConsentInfo: async () => ({canRequestAds:consent}),
++      gatherConsent: async () => { log.push('consent'); return gatherOverride ? gatherOverride() : info(); },
++      getConsentInfo: async () => { log.push('consent-info'); return info(); },
++      showPrivacyOptionsForm: async () => { log.push('privacy-form'); await privacyOverride?.(); },
+     },
+     TestIds: {REWARDED:'official-google-test-fixture', BANNER:'official-google-banner-fixture'},
+     RewardedAd: { createForAdRequest: id => {
+@@ -33,11 +36,11 @@
+     AdEventType: {ERROR:'error', OPENED:'opened', CLOSED:'closed', PAID:'paid', IMPRESSION:'impression', CLICKED:'clicked'},
+     default: () => ({initialize:async () => { log.push('initialize'); }}),
+   };
+-  const api = new vm.Script(native + '\n({startAds,showRewardedAd,rewardedAdsAvailable,prepareDemoBanner,usingTestAds})').runInNewContext({
++  const api = new vm.Script(native + '\n({startAds,showRewardedAd,rewardedAdsAvailable,prepareDemoBanner,showAdPrivacyOptions,onBannerConsentInvalidated,usingTestAds})').runInNewContext({
+     process:{env}, Platform:{OS:platform}, Alert:{alert(){}}, AppState:{currentState:'active'},
+     RewardedController:controller, newId:() => String(sdkCalls+loads),
+     startAdTelemetryLifecycle() { log.push('telemetry-local'); }, recordAdEvent:e => log.push(e.kind), toMicros:() => 0,
+-    __DEV__:false, setTimeout, clearTimeout,
++    __DEV__:false, setTimeout, clearTimeout, Date:{now:()=>now},
+     require(name) {
+       sdkCalls++;
+       if (name === 'react-native-google-mobile-ads') return ads;
+@@ -45,7 +48,12 @@
+       throw Error(name);
+     },
+   });
+-  return { api, state:() => ({sdkCalls,loads,shows,ids,log}) };
++  return { api, state:() => ({sdkCalls,loads,shows,ids,log}),
++    setConsent(v) { allowed=v; },
++    setGather(fn) { gatherOverride=fn; },
++    setPrivacy(fn) { privacyOverride=fn; },
++    advance(ms) { now+=ms; },
++  };
+ }
+ 
+ for (const [label, env] of [
+@@ -97,3 +105,87 @@
+   assert.equal(await store.api.prepareDemoBanner(), null);
+   assert.equal(store.state().sdkCalls, 0);
+ });
++
++const qaAndroid = profiles['ads-validation'].env;
++const settle = () => new Promise(resolve => setImmediate(resolve));
++
++test('revoked SDK consent blocks banner and cached rewarded after init', async () => {
++  const h = mount(qaAndroid);
++  h.api.startAds();
++  await settle();
++  assert.equal(h.state().loads,1);
++  h.setConsent(false);
++  assert.equal(await h.api.prepareDemoBanner(),null);
++  assert.equal(await h.api.showRewardedAd('revoked'),false);
++  assert.equal(h.state().shows,0);
++  assert.equal(h.state().loads,1);
++});
++
++test('privacy form revocation removes eligibility without a second initialization', async () => {
++  const h = mount(qaAndroid);
++  await h.api.prepareDemoBanner();
++  h.setPrivacy(() => h.setConsent(false));
++  await h.api.showAdPrivacyOptions();
++  await settle();
++  assert.equal(await h.api.prepareDemoBanner(),null);
++  assert.equal(h.state().log.filter(x=>x==='initialize').length,1);
++  assert.equal(h.state().loads,0);
++});
++
++test('accepted changed settings reuse SDK init, not old ad', async () => {
++  const h = mount(qaAndroid);
++  h.api.startAds();
++  await settle();
++  assert.equal(h.state().loads,1);
++  await h.api.showAdPrivacyOptions();
++  await settle();
++  assert.equal(h.state().loads,2);
++  assert.equal(h.state().log.filter(x=>x==='initialize').length,1);
++});
++
++test('pending consent cannot initialize after privacy edit supersedes it', async () => {
++  const h = mount(qaAndroid);
++  let finish;
++  h.setGather(() => new Promise(resolve => { finish=resolve; }));
++  const banner = h.api.prepareDemoBanner();
++  const edit = h.api.showAdPrivacyOptions();
++  h.setGather(null);
++  h.setPrivacy(() => h.setConsent(false));
++  finish({canRequestAds:true});
++  assert.equal(await banner,null);
++  await edit;
++  await settle();
++  assert.equal(h.state().log.filter(x=>x==='initialize').length,0);
++  assert.equal(h.state().loads,0);
++});
++
++test('failed UMP refresh fails closed even with cached true and backs off', async () => {
++  const h = mount(qaAndroid);
++  h.setGather(() => { throw Error('fixture UMP unavailable'); });
++  assert.equal(await h.api.prepareDemoBanner(),null);
++  assert.equal(await h.api.prepareDemoBanner(),null);
++  assert.equal(h.state().log.filter(x=>x==='consent').length,1);
++  assert.equal(h.state().log.filter(x=>x==='initialize').length,0);
++  h.advance(15_001);
++  h.setGather(null);
++  assert.equal((await h.api.prepareDemoBanner()).TestIds.BANNER,'official-google-banner-fixture');
++  assert.equal(h.state().log.filter(x=>x==='initialize').length,1);
++});
++
++test('a mounted banner is invalidated while the privacy form is still pending', async () => {
++  const h = mount(qaAndroid);
++  assert.ok(await h.api.prepareDemoBanner());
++  let hidden=0, proceed;
++  const stop=h.api.onBannerConsentInvalidated(()=>{ hidden++; });
++  h.setPrivacy(()=>new Promise(r=>{proceed=r;}));
++  const editing=h.api.showAdPrivacyOptions();
++  assert.equal(hidden,1);
++  assert.equal(await h.api.prepareDemoBanner(),null);
++  await settle();
++  proceed();
++  await editing;
++  stop();
++  h.setPrivacy(null);
++  await h.api.showAdPrivacyOptions();
++  assert.equal(hidden,1);
++});

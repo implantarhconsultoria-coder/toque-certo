@@ -1,0 +1,70 @@
+name: Toque Certo — Maestro iOS demo
+"on":
+  push:
+    branches: [qa/toque-banner-v4-20261221]
+    paths:
+      - '.github/workflows/toque-ios-maestro-demo.yml'
+      - 'scripts/qa/maestro-ios/**'
+concurrency:
+  group: toque-certov4-ios-maestro-demo
+  cancel-in-progress: false
+permissions:
+  contents: read
+env:
+  EXPO_PUBLIC_ADS_QA_ONLY: "1"
+  EXPO_PUBLIC_ADS_ENABLED: "true"
+  EXPO_PUBLIC_ADMOB_USE_TEST_IDS: "1"
+  EXPO_PUBLIC_AD_DIAGNOSTICS: "1"
+  EXPO_PUBLIC_AD_TELEMETRY_REMOTE: "0"
+  EXPO_NO_DOTENV: "1"
+  EXPO_NO_TELEMETRY: "1"
+  CI: "1"
+jobs:
+  ios-demo:
+    if: github.repository == 'implantarhconsultoria-coder/toque-certo' && github.event.repository.private == false && github.ref == 'refs/heads/qa/toque-banner-v4-20261221'
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24"
+      - name: Test native demo banner and optional reward on iPhone simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=9f4f262f031a63b182c1d3ba9f763235fea386b5
+          git merge-base --is-ancestor "$base" HEAD
+          test -z "$(git diff --name-only "$base" HEAD -- . ':!.github/workflows/toque-native-smoke.yml' ':!.github/workflows/toque-ios-maestro-demo.yml' ':!.github/workflows/toque-ios-native-demo.yml' ':(exclude,glob)scripts/qa/ios/**' ':!scripts/qa/toque-android-smoke.py' ':(exclude,glob)scripts/qa/maestro-ios/**')"
+          scratch="$RUNNER_TEMP/toque-ios-demo"
+          evidence="$RUNNER_TEMP/toque-ios-demo-evidence"
+          mkdir -p "$scratch" "$evidence"
+          git archive "$base" | tar -xf - -C "$scratch"
+          cd "$scratch"
+          patch="$GITHUB_WORKSPACE/scripts/qa/maestro-ios/consent-demo.patch"
+          test "$(shasum -a 256 "$patch" | cut -d' ' -f1)" = 8ac5d61b15333235b4f6554d155f19976f35f9367aec83a22641c021964943c5
+          git apply --check "$patch"
+          git apply "$patch"
+          npm run test:logic
+          npm ci --include=dev --no-audit --no-fund > "$evidence/npm.log" 2>&1 || { echo 'FAILED: npm install'; exit 1; }
+          npm run preflight:ads
+          export NODE_ENV=production
+          ./node_modules/.bin/expo prebuild --platform ios --no-install > "$evidence/expo.log" 2>&1 || { echo 'FAILED: Expo iOS prebuild'; exit 1; }
+          pod install --project-directory=ios > "$evidence/pods.log" 2>&1 || { echo 'FAILED: CocoaPods preflight'; exit 1; }
+          xcrun simctl list devices available --json > "$evidence/devices.json"
+          sim="$(jq -r '[.devices | to_entries | sort_by(.key) | reverse | .[] | select(.key | contains("SimRuntime.iOS")) | .value[] | select(.isAvailable and (.name | startswith("iPhone "))) | .udid][0] // empty' "$evidence/devices.json")"
+          test -n "$sim"
+          ws="$(find ios -maxdepth 1 -name '*.xcworkspace' -print -quit)"
+          test -n "$ws"
+          out="$RUNNER_TEMP/toque-build-maestro"
+          xcodebuild -workspace "$ws" -scheme "$(basename "$ws" .xcworkspace)" -configuration Release -sdk iphonesimulator -destination "id=$sim" -derivedDataPath "$out" CODE_SIGNING_ALLOWED=NO -quiet build > "$evidence/build.log" 2>&1 || { echo 'FAILED: simulator app compilation'; exit 1; }
+          app="$(find "$out/Build/Products/Release-iphonesimulator" -maxdepth 1 -name '*.app' -print -quit)"
+          test -n "$app"
+          xcrun simctl boot "$sim"
+          trap 'xcrun simctl shutdown "$sim" || true' EXIT
+          xcrun simctl bootstatus "$sim" -b > "$evidence/boot.log" 2>&1
+          TOQUE_PUBLIC_QA_JOB=true bash "$GITHUB_WORKSPACE/scripts/qa/maestro-ios/run-toque-maestro-smoke.sh" "$app" "$sim"
+
