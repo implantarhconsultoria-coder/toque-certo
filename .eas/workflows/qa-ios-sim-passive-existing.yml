@@ -24,5 +24,8 @@ jobs:
       QA_IOS_ARCHIVE_SHA256: ${{ inputs.archive_sha }}
     steps:
       - uses: eas/checkout
+      - uses: eas/install_node_modules
+      - name: Verify locked Expo config plugin is installed
+        run: node -e "require.resolve('expo/config-plugins')"
       - name: Verify existing iOS QA and run passive simulator check
         run: python3 -c 'import subprocess,sys; sys.exit(subprocess.run(["bash","scripts/qa/ios-simulator/run-existing-demo.sh"],timeout=330).returncode)'
