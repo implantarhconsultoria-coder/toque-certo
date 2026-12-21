@@ -1,0 +1,28 @@
+name: Toque Certo iOS simulator - existing demo menu and passive banner only
+on:
+  workflow_dispatch:
+    inputs:
+      build_id:
+        type: string
+        required: true
+      archive_sha:
+        type: string
+        required: true
+permissions:
+  account:
+    role: runner
+jobs:
+  toque_ios_demo_passive:
+    name: Toque QA iOS - simulator launch and OCR, no user actions
+    environment: preview
+    image: macos-tahoe-26.6-xcode-27.2
+    runs_on: macos-medium
+    env:
+      EXPO_NO_DOTENV: '1'
+      EXPO_NO_TELEMETRY: '1'
+      QA_IOS_BUILD_ID: ${{ inputs.build_id }}
+      QA_IOS_ARCHIVE_SHA256: ${{ inputs.archive_sha }}
+    steps:
+      - uses: eas/checkout
+      - name: Verify existing iOS QA and run passive simulator check
+        run: python3 -c 'import subprocess,sys; sys.exit(subprocess.run(["bash","scripts/qa/ios-simulator/run-existing-demo.sh"],timeout=400).returncode)'
