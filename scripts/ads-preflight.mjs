@@ -57,11 +57,14 @@ for (const name of demoProfiles) {
 
 const ftl = eas.build?.['android-cohort-testlab'];
 const ftlDir = 'android/app/build/outputs/toque-testlab-verified';
-if (ftl?.android?.withoutCredentials !== true || ftl.android.buildType !== 'apk' ||
-    ftl.android.gradleCommand !== ':app:toqueVerifyAndStageTestLab -PreactNativeArchitectures=arm64-v8a' ||
-    ftl.android.applicationArchivePath !== ftlDir + '/Toque-Certo-QA-arm64.apk' ||
+const cohortAbi = ftl?.env?.TOQUE_QA_ABI ?? 'arm64-v8a';
+const cohortFileAbi = cohortAbi === 'arm64-v8a' ? 'arm64' : cohortAbi === 'x86_64' ? 'x86_64' : null;
+const ftlApp = ftlDir + '/Toque-Certo-QA-' + cohortFileAbi + '.apk';
+if (cohortFileAbi === null || ftl?.android?.withoutCredentials !== true || ftl.android.buildType !== 'apk' ||
+    ftl.android.gradleCommand !== ':app:toqueVerifyAndStageTestLab -PreactNativeArchitectures=' + cohortAbi ||
+    ftl.android.applicationArchivePath !== ftlApp ||
     JSON.stringify(ftl.android.buildArtifactPaths) !== JSON.stringify([
-      ftlDir + '/Toque-Certo-QA-arm64.apk', ftlDir + '/Toque-Certo-QA-instrumentation.apk', ftlDir + '/SHA256SUMS',
+      ftlApp, ftlDir + '/Toque-Certo-QA-instrumentation.apk', ftlDir + '/SHA256SUMS',
     ]) ||
     ftl.environment !== 'preview' || ftl.autoIncrement !== false || ftl.cache?.disabled !== true ||
     ftl.env?.TOQUE_EAS_TESTLAB !== '1' || ftl.env.EXPO_NO_DOTENV !== '1' ||
@@ -72,7 +75,7 @@ if (ftl?.android?.withoutCredentials !== true || ftl.android.buildType !== 'apk'
   errors.push('O perfil Test Lab Android deve gerar apenas o par QA com checksums, sem credenciais nem envio.');
 }
 for (const [name, profile] of Object.entries(eas.build ?? {})) {
-  if (name !== 'android-cohort-testlab' && profile.env?.TOQUE_EAS_TESTLAB != null) {
+  if (name !== 'android-cohort-testlab' && (profile.env?.TOQUE_EAS_TESTLAB != null || profile.env?.TOQUE_QA_ABI != null)) {
     errors.push('Ativação do pipeline de instrumentos fora do perfil Android QA.');
   }
 }

@@ -1,6 +1,7 @@
 import hashlib
 import re
 import subprocess
+import struct
 import sys
 import zipfile
 
@@ -81,8 +82,14 @@ def ads_literals_safe(name, data):
 with zipfile.ZipFile(app) as apk:
     require(apk.testzip() is None, "APP_BAD_ZIP_CRC")
     names = set(apk.namelist())
-    require(f"lib/{abi}/libhermesvm.so" in names, "EXPECTED_QA_ABI_HERMES_MISSING")
-    require(f"lib/{abi}/libreactnative.so" in names, "EXPECTED_QA_ABI_REACT_NATIVE_MISSING")
+    for native in ("libhermesvm.so", "libreactnative.so"):
+        expected_native_path = f"lib/{abi}/{native}"
+        require(expected_native_path in names, "EXPECTED_QA_ABI_LIBRARY_MISSING")
+        with apk.open(expected_native_path) as binary:
+            header = binary.read(20)
+        require(len(header) >= 20 and header[:6] == b"\x7fELF\x02\x01" and
+                struct.unpack_from("<H", header, 18)[0] == {"arm64-v8a": 183, "x86_64": 62}[abi],
+                "QA_ELF_ABI_MISMATCH")
     require("assets/index.android.bundle" in names, "NO_EMBEDDED_METRO_BUNDLE")
     bundle = apk.read("assets/index.android.bundle")
     require(bundle[:8] == bytes.fromhex("c61fbc03c103191f"), "NO_EMBEDDED_HERMES_BYTECODE")
