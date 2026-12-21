@@ -1,0 +1,165 @@
+name: Toque Certo v4 — smoke nativo demo
+"on":
+  push:
+    branches: ["qa/toque-banner-v4-20261221"]
+    paths:
+      - ".github/workflows/toque-native-smoke.yml"
+      - "scripts/qa/toque-android-smoke.py"
+concurrency:
+  group: toque-certov4-native-smoke
+  cancel-in-progress: false
+permissions:
+  contents: read
+env:
+  EXPO_PUBLIC_ADS_QA_ONLY: "1"
+  EXPO_PUBLIC_ADS_ENABLED: "true"
+  EXPO_PUBLIC_ADMOB_USE_TEST_IDS: "1"
+  EXPO_PUBLIC_AD_DIAGNOSTICS: "1"
+  EXPO_PUBLIC_AD_TELEMETRY_REMOTE: "0"
+  EXPO_NO_DOTENV: "1"
+  EXPO_NO_TELEMETRY: "1"
+  CI: "1"
+jobs:
+  android:
+    if: github.repository == 'implantarhconsultoria-coder/toque-certo' && github.event.repository.private == false && github.ref == 'refs/heads/qa/toque-banner-v4-20261221'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24"
+      - name: Source guard and build the x86_64 QA APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=9f4f262f031a63b182c1d3ba9f763235fea386b5
+          git merge-base --is-ancestor "$base" HEAD
+          test -z "$(git diff --name-only "$base" HEAD -- . ':!.github/workflows/toque-native-smoke.yml' ':!scripts/qa/toque-android-smoke.py')"
+          mkdir -p "$RUNNER_TEMP/toque" "$GITHUB_WORKSPACE/toque-smoke-android"
+          git archive 066bd6527c545d3a5c78c4b9aa06201853818b99 | tar -xf - -C "$RUNNER_TEMP/toque"
+          cd "$RUNNER_TEMP/toque"
+          export JAVA_HOME="$JAVA_HOME_21_X64" PATH="$JAVA_HOME_21_X64/bin:$ANDROID_HOME/platform-tools:$PATH"
+          test -c /dev/kvm
+          # Only use already accepted SDK licenses on the runner; SDK Manager failure stops the job.
+          sdkmanager --install "platforms;android-35" "platforms;android-36" "build-tools;35.0.0" "build-tools;36.0.0" "ndk;27.1.12297006" "cmake;3.22.1"
+          npm ci --include=dev --no-audit --no-fund
+          npm run typecheck
+          npm run test:logic
+          npm run preflight:ads
+          grep -q 'TestIds.REWARDED' src/services/rewardedAds.native.ts
+          grep -q 'TestIds.BANNER' src/components/AdFooter.native.tsx
+          if grep -Eq 'ca-app-pub-' src/services/rewardedAds.native.ts src/components/AdFooter.native.tsx; then exit 1; fi
+          export NODE_ENV=production
+          ./node_modules/.bin/expo prebuild --platform android --no-install
+          cd android
+          grep -qF "applicationId 'com.implanta.toquecerto.qa'" app/build.gradle
+          grep -qF 'ca-app-pub-3940256099942544~3347511713' app/src/main/AndroidManifest.xml
+          grep -qF 'gradle-9.3.1-bin.zip' gradle/wrapper/gradle-wrapper.properties
+          sed -i '/^distributionSha256Sum=/d' gradle/wrapper/gradle-wrapper.properties
+          printf '\ndistributionSha256Sum=b266d5ff6b90eada6dc3b20cb090e3731302e553a27c5d3e4df1f0d76beaff06\n' >> gradle/wrapper/gradle-wrapper.properties
+          chmod +x gradlew
+          ./gradlew --no-daemon --max-workers=2 -PreactNativeArchitectures=x86_64 :app:assembleRelease
+          apk="$PWD/app/build/outputs/apk/release/app-release.apk"
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          "$bt/aapt" dump badging "$apk" > "$RUNNER_TEMP/toque-badging.txt"
+          grep -F "package: name='com.implanta.toquecerto.qa'" "$RUNNER_TEMP/toque-badging.txt"
+          grep -F "native-code: 'x86_64'" "$RUNNER_TEMP/toque-badging.txt"
+          "$bt/aapt" dump xmltree "$apk" AndroidManifest.xml > "$RUNNER_TEMP/toque-manifest.txt"
+          grep -q 'ca-app-pub-3940256099942544~3347511713' "$RUNNER_TEMP/toque-manifest.txt"
+          if grep 'ca-app-pub-' "$RUNNER_TEMP/toque-manifest.txt" | grep -qv 'ca-app-pub-3940256099942544~3347511713'; then exit 1; fi
+          "$bt/apksigner" verify --print-certs "$apk" | grep 'CN=Android Debug'
+          unzip -Z1 "$apk" | grep -F 'assets/index.android.bundle'
+          sha256sum "$apk" | cut -d' ' -f1 > "$GITHUB_WORKSPACE/toque-smoke-android/apk-sha256.txt"
+      - name: Boot Google APIs image and exercise eligible demo UI
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          sdkmanager --install emulator "system-images;android-35;google_apis;x86_64"
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          emulator -accel-check
+          printf 'no\n' | avdmanager create avd --name toque-qa --package "system-images;android-35;google_apis;x86_64"
+          emulator -avd toque-qa -accel on -no-window -no-snapshot -no-boot-anim -noaudio -gpu swiftshader_indirect > "$RUNNER_TEMP/toque-emulator.log" 2>&1 &
+          emu_pid=$!
+          trap 'adb -e emu kill >/dev/null 2>&1 || kill "$emu_pid" 2>/dev/null || true' EXIT
+          timeout 180 adb -e wait-for-device
+          timeout 240 bash -c 'until [ "$(adb -e shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done'
+          adb -e shell getprop ro.product.cpu.abilist | grep -q x86_64
+          adb -e shell wm size 432x936
+          adb -e shell wm density 216
+          adb -e shell input keyevent 82
+          adb -e install "$RUNNER_TEMP/toque/android/app/build/outputs/apk/release/app-release.apk"
+          python3 scripts/qa/toque-android-smoke.py toque-smoke-android
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: toque-v4-android-demo-smoke
+          path: toque-smoke-android/
+          retention-days: 3
+          if-no-files-found: ignore
+
+  ios-launch:
+    if: github.repository == 'implantarhconsultoria-coder/toque-certo' && github.event.repository.private == false && github.ref == 'refs/heads/qa/toque-banner-v4-20261221'
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24"
+      - name: Build and launch demo on installed iPhone simulator (startup only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=9f4f262f031a63b182c1d3ba9f763235fea386b5
+          git merge-base --is-ancestor "$base" HEAD
+          test -z "$(git diff --name-only "$base" HEAD -- . ':!.github/workflows/toque-native-smoke.yml' ':!scripts/qa/toque-android-smoke.py')"
+          mkdir -p "$RUNNER_TEMP/toque" "$GITHUB_WORKSPACE/toque-smoke-ios"
+          git archive "$base" | tar -xf - -C "$RUNNER_TEMP/toque"
+          cd "$RUNNER_TEMP/toque"
+          xcodebuild -version
+          xcrun simctl list runtimes
+          sim="$(xcrun simctl list devices available --json | jq -r '[.devices | to_entries | sort_by(.key) | reverse | .[] | select(.key | contains("SimRuntime.iOS")) | .value[] | select(.isAvailable and (.name | startswith("iPhone "))) | .udid][0] // empty')"
+          test -n "$sim"
+          npm ci --include=dev --no-audit --no-fund
+          npm run preflight:ads
+          grep -q 'TestIds.REWARDED' src/services/rewardedAds.native.ts
+          grep -q 'TestIds.BANNER' src/components/AdFooter.native.tsx
+          if grep -Eq 'ca-app-pub-' src/services/rewardedAds.native.ts src/components/AdFooter.native.tsx; then exit 1; fi
+          export NODE_ENV=production
+          ./node_modules/.bin/expo prebuild --platform ios --no-install
+          pod install --project-directory=ios
+          ws="$(find ios -maxdepth 1 -name '*.xcworkspace' -print -quit)"
+          test -n "$ws"
+          scheme="$(basename "$ws" .xcworkspace)"
+          xcodebuild -workspace "$ws" -scheme "$scheme" -configuration Release -sdk iphonesimulator \
+            -destination "id=$sim" -derivedDataPath "$RUNNER_TEMP/toque-ios-build" \
+            CODE_SIGNING_ALLOWED=NO -quiet build
+          app="$(find "$RUNNER_TEMP/toque-ios-build/Build/Products/Release-iphonesimulator" -maxdepth 1 -name '*.app' -print -quit)"
+          test -n "$app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")" = "com.implanta.toquecerto.qa"
+          test "$(/usr/libexec/PlistBuddy -c 'Print GADApplicationIdentifier' "$app/Info.plist")" = "ca-app-pub-3940256099942544~1458002511"
+          xcrun simctl boot "$sim"
+          trap 'xcrun simctl shutdown "$sim" || true' EXIT
+          xcrun simctl bootstatus "$sim" -b
+          xcrun simctl install "$sim" "$app"
+          xcrun simctl launch "$sim" com.implanta.toquecerto.qa
+          sleep 12
+          xcrun simctl spawn "$sim" launchctl list | grep -F 'UIKitApplication:com.implanta.toquecerto.qa'
+          xcrun simctl io "$sim" screenshot "$GITHUB_WORKSPACE/toque-smoke-ios/launch.png"
+          printf 'iOS simulator launched and process remained alive. Inspect capture; no ad delivery, consent or reward acceptance claimed.\n' > "$GITHUB_WORKSPACE/toque-smoke-ios/result.md"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: toque-v4-ios-launch-smoke
+          path: toque-smoke-ios/
+          retention-days: 3
+          if-no-files-found: ignore
