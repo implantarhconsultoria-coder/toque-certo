@@ -1,0 +1,52 @@
+name: Toque Certo — iOS native demo
+"on":
+  push:
+    branches: [qa/toque-banner-v4-20261221]
+    paths:
+      - '.github/workflows/toque-ios-native-demo.yml'
+      - 'scripts/qa/ios/**'
+concurrency:
+  group: toque-certov4-ios-native-demo
+  cancel-in-progress: false
+permissions:
+  contents: read
+env:
+  EXPO_PUBLIC_ADS_QA_ONLY: "1"
+  EXPO_PUBLIC_ADS_ENABLED: "true"
+  EXPO_PUBLIC_ADMOB_USE_TEST_IDS: "1"
+  EXPO_PUBLIC_AD_DIAGNOSTICS: "1"
+  EXPO_PUBLIC_AD_TELEMETRY_REMOTE: "0"
+  EXPO_NO_DOTENV: "1"
+  EXPO_NO_TELEMETRY: "1"
+  CI: "1"
+jobs:
+  ios-demo:
+    if: github.repository == 'implantarhconsultoria-coder/toque-certo' && github.event.repository.private == false && github.ref == 'refs/heads/qa/toque-banner-v4-20261221'
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24"
+      - name: Test native demo banner and optional reward on iPhone simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=9f4f262f031a63b182c1d3ba9f763235fea386b5
+          git merge-base --is-ancestor "$base" HEAD
+          test -z "$(git diff --name-only "$base" HEAD -- . ':!.github/workflows/toque-native-smoke.yml' ':!.github/workflows/toque-ios-native-demo.yml' ':!scripts/qa/toque-android-smoke.py' ':(exclude,glob)scripts/qa/ios/**')"
+          scratch="$RUNNER_TEMP/toque-ios-demo"
+          evidence="$RUNNER_TEMP/toque-ios-demo-evidence"
+          mkdir -p "$scratch" "$evidence"
+          git archive "$base" | tar -xf - -C "$scratch"
+          cd "$scratch"
+          npm ci --include=dev --no-audit --no-fund > "$evidence/npm.log" 2>&1 || { echo 'FAILED: npm install'; exit 1; }
+          npm run preflight:ads
+          export NODE_ENV=production
+          ./node_modules/.bin/expo prebuild --platform ios --no-install > "$evidence/expo.log" 2>&1 || { echo 'FAILED: Expo iOS prebuild'; exit 1; }
+          pod install --project-directory=ios > "$evidence/pods.log" 2>&1 || { echo 'FAILED: CocoaPods preflight'; exit 1; }
+          bash "$GITHUB_WORKSPACE/scripts/qa/ios/run-toque-demo-xcui.sh" "$scratch" "$GITHUB_WORKSPACE/scripts/qa/ios" "$evidence"
