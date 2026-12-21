@@ -49,7 +49,7 @@
     "ads-validation-ios": {
       "distribution": "internal",
       "ios": {
-        "simulator": false
+        "simulator": true
       },
       "env": {
         "EXPO_PUBLIC_ADMOB_USE_TEST_IDS": "1",
