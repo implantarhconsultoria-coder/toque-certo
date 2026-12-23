@@ -1,0 +1,137 @@
+name: Toque Certo banner-only Android runtime QA
+"on":
+  push:
+    branches: [qa/toque-banner-runtime-20261223]
+    paths: [.github/workflows/toque-banner-runtime-demo.yml]
+permissions:
+  contents: read
+concurrency:
+  group: toque-banner-runtime-demo-20261223
+  cancel-in-progress: false
+env:
+  CI: "1"
+  EXPO_NO_DOTENV: "1"
+  EXPO_NO_TELEMETRY: "1"
+  EXPO_PUBLIC_ADS_ENABLED: "false"
+  EXPO_PUBLIC_BANNERS_ENABLED: "true"
+  EXPO_PUBLIC_ADMOB_USE_TEST_IDS: "1"
+  EXPO_PUBLIC_AD_TELEMETRY_REMOTE: "0"
+jobs:
+  android:
+    if: github.repository == 'implantarhconsultoria-coder/toque-certo' && github.event.repository.private == false && github.ref == 'refs/heads/qa/toque-banner-runtime-20261223'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24"
+      - name: Build exact public revision with demo-only advertising
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=3699c363922d0fc276bd387532978c4d253b568e
+          test "$(git rev-parse HEAD^)" = "$base"
+          test "$(git diff --name-only "$base" HEAD)" = .github/workflows/toque-banner-runtime-demo.yml
+          test -c /dev/kvm
+          sdk="${ANDROID_HOME:?}"
+          tool="$sdk/cmdline-tools/latest/bin"
+          if [ ! -x "$tool/sdkmanager" ]; then tool="$(find "$sdk/cmdline-tools" -type f -name sdkmanager -printf '%h\n' | head -1)"; fi
+          test -x "$tool/sdkmanager"
+          printf '%s\n' "$tool" "$sdk/emulator" "$sdk/platform-tools" >> "$GITHUB_PATH"
+          "$tool/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" "ndk;27.1.12297006" "cmake;3.22.1"
+          npm ci --include=dev --no-audit --no-fund
+          npm run typecheck
+          npm run preflight:ads
+          export NODE_ENV=production
+          ./node_modules/.bin/expo prebuild --platform android --no-install
+          cd android
+          grep -qF "applicationId 'com.implanta.toquecerto'" app/build.gradle
+          grep -qF 'ca-app-pub-3940256099942544~3347511713' app/src/main/AndroidManifest.xml
+          test "$(grep -oE 'ca-app-pub-[0-9]+~[0-9]+' app/src/main/AndroidManifest.xml | sort -u)" = 'ca-app-pub-3940256099942544~3347511713'
+          export JAVA_HOME="$JAVA_HOME_21_X64" PATH="$JAVA_HOME_21_X64/bin:$PATH"
+          ./gradlew --no-daemon --max-workers=2 -PreactNativeArchitectures=x86_64 :app:assembleRelease
+          apk=app/build/outputs/apk/release/app-release.apk
+          "$sdk/build-tools/36.0.0/apksigner" verify "$apk"
+          unzip -p "$apk" assets/index.android.bundle | strings > "$RUNNER_TEMP/js-strings.txt"
+          grep -Fq 'toque-home-banner' "$RUNNER_TEMP/js-strings.txt"
+          grep -Fq '3940256099942544/6300978111' "$RUNNER_TEMP/js-strings.txt"
+      - name: Verify demo banner loaded outside gameplay
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p qa-evidence
+          sdkmanager --install emulator "system-images;android-35;google_apis;x86_64"
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          printf 'no\n' | avdmanager create avd --name toque-demo --package "system-images;android-35;google_apis;x86_64"
+          emulator -avd toque-demo -accel on -no-window -no-snapshot -no-boot-anim -noaudio -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          trap 'adb -e emu kill >/dev/null 2>&1 || true' EXIT
+          timeout 180 adb -e wait-for-device
+          timeout 240 bash -c 'until [ "$(adb -e shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done'
+          adb -e shell wm size 540x1170
+          adb -e shell wm density 216
+          adb -e shell input keyevent 82
+          adb -e install android/app/build/outputs/apk/release/app-release.apk
+          python3 - <<'PY'
+          import pathlib,re,subprocess,time
+          from xml.etree import ElementTree as ET
+          pkg='com.implanta.toquecerto'
+          out=pathlib.Path('qa-evidence')
+          def adb(*args):
+              return subprocess.check_output(['adb','-e',*args],timeout=25)
+          def nodes():
+              adb('shell','uiautomator','dump','/sdcard/toque-demo.xml')
+              return list(ET.fromstring(adb('exec-out','cat','/sdcard/toque-demo.xml')).iter('node'))
+          def item(items, match):
+              return next((n for n in items if n.get('package')==pkg and any(match(n.get(k,'').strip()) for k in ('text','content-desc'))),None)
+          def wait(match, seconds):
+              limit=time.monotonic()+seconds
+              while time.monotonic()<limit:
+                  try:
+                      n=item(nodes(),match)
+                      if n is not None: return n
+                  except (subprocess.SubprocessError,ET.ParseError):
+                      pass
+                  time.sleep(1)
+              return None
+          def bounds(n):
+              b=tuple(map(int,re.findall(r'\d+',n.get('bounds',''))))
+              assert len(b)==4 and b[0]<b[2] and b[1]<b[3],b
+              return b
+          def screenshot(name):
+              (out/name).write_bytes(adb('exec-out','screencap','-p'))
+          adb('shell','pm','clear',pkg)
+          msg=adb('shell','am','start','-W','-a','android.intent.action.MAIN','-c','android.intent.category.LAUNCHER','-p',pkg).decode()
+          assert 'Status: ok' in msg,msg
+          banner=wait(lambda s:s=='PUBLICIDADE · TESTE',75)
+          if banner is None:
+              screenshot('01-menu-inconclusivo.png')
+              raise SystemExit('INCONCLUSIVO: callback demo do banner não observado; não foi dado consentimento nem tocado anúncio.')
+          screenshot('01-banner-demo.png')
+          play=wait(lambda s:s in ('▶  JOGAR','▶ JOGAR','JOGAR'),10)
+          if play is None:
+              adb('shell','input','swipe','275','710','275','360','450')
+              play=wait(lambda s:s in ('▶  JOGAR','▶ JOGAR','JOGAR'),10)
+          assert play is not None,'Botão JOGAR não observado'
+          b=bounds(play)
+          assert b[3]<bounds(banner)[1],'Botão não está claramente acima do anúncio; não tocar'
+          adb('shell','input','tap',str((b[0]+b[2])//2),str((b[1]+b[3])//2))
+          assert wait(lambda s:s=='TOQUE NO SÍMBOLO',12) is not None,'Partida não abriu'
+          game=nodes()
+          assert item(game,lambda s:s.startswith('Símbolo ')) is not None,'Controles do jogo não aparecem'
+          assert item(game,lambda s:s.startswith('PUBLICIDADE')) is None,'Anúncio apareceu durante a partida'
+          screenshot('02-partida-sem-banner.png')
+          (out/'result.txt').write_text('PASS: SDK carregou o banner demo no menu. Jogar abriu a partida com controles visíveis e sem banner. Nenhum clique no anúncio.\n')
+          print((out/'result.txt').read_text())
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: toque-banner-demo-runtime
+          path: qa-evidence/
+          retention-days: 3
+          if-no-files-found: ignore
