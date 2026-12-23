@@ -24,7 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
@@ -34,7 +34,7 @@ jobs:
         run: |
           set -euo pipefail
           base=3699c363922d0fc276bd387532978c4d253b568e
-          test "$(git rev-parse HEAD^)" = "$base"
+          test "$(git rev-parse HEAD^^)" = "$base"
           test "$(git diff --name-only "$base" HEAD)" = .github/workflows/toque-banner-runtime-demo.yml
           test -c /dev/kvm
           sdk="${ANDROID_HOME:?}"
@@ -67,22 +67,44 @@ jobs:
           sdkmanager --install emulator "system-images;android-35;google_apis;x86_64"
           sudo chgrp "$(id -gn)" /dev/kvm
           sudo chmod g+rw /dev/kvm
-          printf 'no\n' | avdmanager create avd --name toque-demo --package "system-images;android-35;google_apis;x86_64"
-          emulator -avd toque-demo -accel on -no-window -no-snapshot -no-boot-anim -noaudio -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          trap 'adb -e emu kill >/dev/null 2>&1 || true' EXIT
-          timeout 180 adb -e wait-for-device
-          timeout 240 bash -c 'until [ "$(adb -e shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done'
-          adb -e shell wm size 540x1170
-          adb -e shell wm density 216
-          adb -e shell input keyevent 82
-          adb -e install android/app/build/outputs/apk/release/app-release.apk
+          echo no | avdmanager create avd --force --name toque-demo --package "system-images;android-35;google_apis;x86_64" --device pixel
+          emulator -list-avds | grep -Fx toque-demo
+          emulator -accel-check
+          adb start-server
+          emulog="$RUNNER_TEMP/emulator.log"
+          emulator -avd toque-demo -port 5554 -accel on -no-window -no-snapshot -no-boot-anim -no-audio -gpu software > "$emulog" 2>&1 &
+          emupid=$!
+          cleanup() {
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
+              adb devices -l || true
+              cp "$emulog" qa-evidence/emulator-startup.log || true
+              tail -80 "$emulog" || true
+            fi
+            adb -s emulator-5554 emu kill >/dev/null 2>&1 || kill "$emupid" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          booted=0
+          for i in $(seq 1 72); do
+            kill -0 "$emupid" || { echo 'Emulator terminated before ADB became ready'; exit 1; }
+            if [ "$(timeout 4 adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" = 1 ]; then
+              booted=1; break
+            fi
+            if [ $((i % 12)) -eq 0 ]; then adb devices -l; fi
+            sleep 5
+          done
+          test "$booted" = 1 || { echo 'Emulator did not reach sys.boot_completed within bounded wait'; exit 124; }
+          adb -s emulator-5554 shell wm size 540x1170
+          adb -s emulator-5554 shell wm density 216
+          adb -s emulator-5554 shell input keyevent 82
+          adb -s emulator-5554 install android/app/build/outputs/apk/release/app-release.apk
           python3 - <<'PY'
           import pathlib,re,subprocess,time
           from xml.etree import ElementTree as ET
           pkg='com.implanta.toquecerto'
           out=pathlib.Path('qa-evidence')
           def adb(*args):
-              return subprocess.check_output(['adb','-e',*args],timeout=25)
+              return subprocess.check_output(['adb','-s','emulator-5554',*args],timeout=25)
           def nodes():
               adb('shell','uiautomator','dump','/sdcard/toque-demo.xml')
               return list(ET.fromstring(adb('exec-out','cat','/sdcard/toque-demo.xml')).iter('node'))
