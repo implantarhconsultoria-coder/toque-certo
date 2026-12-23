@@ -2,7 +2,7 @@
   "expo": {
     "name": "Toque Certo",
     "slug": "toque-certo",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#0A0612",
