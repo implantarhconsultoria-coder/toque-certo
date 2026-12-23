@@ -15,16 +15,22 @@ jobs:
       EXPO_NO_TELEMETRY: '1'
     steps:
       - uses: eas/checkout
+      - uses: eas/download_build
+        id: download_demo_apk
+        with:
+          build_id: d9b62291-19b3-4a24-b0fd-4f8799085d55
+          extensions: [apk]
       - name: Install only the hash-pinned SDK demo APK on a clean emulator
+        env:
+          TOQUE_DEMO_APK: ${{ steps.download_demo_apk.outputs.artifact_path }}
         run: |
           timeout -k 20s 7m bash <<'SCRIPT'
           set -euo pipefail
           SHA='465b03474db0fc6d88c6c025b553a8df51835a5b3c59fb5ba172b10d19741aaa'
-          ID='d9b62291-19b3-4a24-b0fd-4f8799085d55'
           SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?}}"
           export PATH="$SDK/platform-tools:$SDK/emulator:$PATH"
           [[ "$(uname -m)" = x86_64 && -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]
-          [[ -n "${EXPO_TOKEN:-}" ]]
+          [[ -f "${TOQUE_DEMO_APK:?}" ]]
           emulator -accel-check
           work="$(mktemp -d)"
           emu=''
@@ -46,13 +52,10 @@ jobs:
           aapt="$(find "$SDK/build-tools" -type f -name aapt2 | sort -V | tail -n 1)"
           sig="$(find "$SDK/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
           [[ -x "$mgr" && -x "$avd" && -x "$aapt" && -x "$sig" ]]
-          if ! timeout 115 npx --yes eas-cli@28.5.0 build:download --build-id "$ID" --json --non-interactive > "$work/dl.json" 2> "$work/dl.log"; then
-            echo 'Expo runner could not download the exact existing build; no install'; exit 1
-          fi
-          python3 - "$work" "$SHA" <<'PY'
-          import hashlib,json,pathlib,shutil,sys,zipfile
+          python3 - "$work" "$SHA" "$TOQUE_DEMO_APK" <<'PY'
+          import hashlib,pathlib,shutil,sys,zipfile
           w=pathlib.Path(sys.argv[1])
-          src=pathlib.Path(json.loads((w/'dl.json').read_text())['path'])
+          src=pathlib.Path(sys.argv[3])
           with src.open('rb') as f:
               assert hashlib.file_digest(f,'sha256').hexdigest()==sys.argv[2], 'APK SHA mismatch; no install'
           with zipfile.ZipFile(src) as z:
