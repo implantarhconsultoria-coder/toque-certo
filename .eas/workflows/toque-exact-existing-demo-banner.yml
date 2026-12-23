@@ -1,0 +1,129 @@
+name: Toque Certo Android - exact existing demo banner
+on:
+  workflow_dispatch:
+permissions:
+  account:
+    role: runner
+jobs:
+  banner_demo_existing:
+    name: Verify demo banner in exact APK without rebuilding
+    environment: preview
+    image: sdk-57
+    runs_on: linux-medium-nested-virtualization
+    env:
+      EXPO_NO_DOTENV: '1'
+      EXPO_NO_TELEMETRY: '1'
+    steps:
+      - uses: eas/checkout
+      - name: Install only the hash-pinned SDK demo APK on a clean emulator
+        run: |
+          timeout -k 20s 7m bash <<'SCRIPT'
+          set -euo pipefail
+          SHA='465b03474db0fc6d88c6c025b553a8df51835a5b3c59fb5ba172b10d19741aaa'
+          ID='d9b62291-19b3-4a24-b0fd-4f8799085d55'
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?}}"
+          export PATH="$SDK/platform-tools:$SDK/emulator:$PATH"
+          [[ "$(uname -m)" = x86_64 && -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]
+          [[ -n "${EXPO_TOKEN:-}" ]]
+          emulator -accel-check
+          work="$(mktemp -d)"
+          emu=''
+          cleanup() {
+            rc=$?
+            if [ "$rc" -ne 0 ] && [ -s "$work/emulator.log" ]; then tail -n 25 "$work/emulator.log" || true; fi
+            if [ -n "$emu" ]; then
+              adb -s emulator-5554 emu kill >/dev/null 2>&1 || true
+              kill "$emu" >/dev/null 2>&1 || true
+            fi
+            rm -rf -- "$work"
+          }
+          trap cleanup EXIT
+          trap 'exit 124' TERM INT
+          export ANDROID_AVD_HOME="$work/avd"
+          mkdir "$ANDROID_AVD_HOME"
+          mgr="$(find "$SDK/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
+          avd="$(find "$SDK/cmdline-tools" -type f -name avdmanager | sort -V | tail -n 1)"
+          aapt="$(find "$SDK/build-tools" -type f -name aapt2 | sort -V | tail -n 1)"
+          sig="$(find "$SDK/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          [[ -x "$mgr" && -x "$avd" && -x "$aapt" && -x "$sig" ]]
+          if ! timeout 115 npx --yes eas-cli@28.5.0 build:download --build-id "$ID" --json --non-interactive > "$work/dl.json" 2> "$work/dl.log"; then
+            echo 'Expo runner could not download the exact existing build; no install'; exit 1
+          fi
+          python3 - "$work" "$SHA" <<'PY'
+          import hashlib,json,pathlib,shutil,sys,zipfile
+          w=pathlib.Path(sys.argv[1])
+          src=pathlib.Path(json.loads((w/'dl.json').read_text())['path'])
+          with src.open('rb') as f:
+              assert hashlib.file_digest(f,'sha256').hexdigest()==sys.argv[2], 'APK SHA mismatch; no install'
+          with zipfile.ZipFile(src) as z:
+              assert any(n.startswith('lib/x86_64/') for n in z.namelist()), 'Missing x86_64 support'
+              b=z.read('assets/index.android.bundle')
+              assert b'toque-home-banner' in b and b'3940256099942544/6300978111' in b
+          shutil.copyfile(src,w/'demo.apk')
+          PY
+          "$sig" verify "$work/demo.apk"
+          "$aapt" dump badging "$work/demo.apk" > "$work/badging"
+          grep -Fq "package: name='com.implanta.toquecerto' versionCode='10' versionName='1.0.0'" "$work/badging"
+          "$aapt" dump xmltree "$work/demo.apk" --file AndroidManifest.xml > "$work/manifest"
+          grep -A1 -F 'com.google.android.gms.ads.APPLICATION_ID' "$work/manifest" | grep -q 'ca-app-pub-3940256099942544~3347511713'
+          echo 'Exact Expo APK signature, SHA, package/version and Google demo App ID verified.'
+          image='system-images;android-35;google_apis;x86_64'
+          if [[ ! -f "$SDK/system-images/android-35/google_apis/x86_64/package.xml" ]]; then
+            timeout 130 "$mgr" --sdk_root="$SDK" --install "$image" </dev/null
+          fi
+          test -f "$SDK/system-images/android-35/google_apis/x86_64/package.xml"
+          printf 'no\n' | "$avd" create avd --name toque_demo_existing --package "$image" --force
+          if adb devices | grep -q '^emulator-5554'; then echo 'Runner is not clean'; exit 1; fi
+          emulator -avd toque_demo_existing -port 5554 -accel on -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader >"$work/emulator.log" 2>&1 &
+          emu=$!
+          timeout 90 adb -s emulator-5554 wait-for-device
+          timeout 90 bash -c 'until [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]; do sleep 2; done'
+          adb -s emulator-5554 shell getprop ro.product.cpu.abilist | grep -qw x86_64
+          adb -s emulator-5554 shell wm size 540x1170
+          adb -s emulator-5554 shell wm density 216
+          adb -s emulator-5554 shell input keyevent 82
+          adb -s emulator-5554 install "$work/demo.apk"
+          python3 - <<'PY'
+          import re,subprocess,time
+          from xml.etree import ElementTree as ET
+          pkg='com.implanta.toquecerto'
+          def adb(*args):
+              return subprocess.check_output(['adb','-s','emulator-5554',*args],timeout=20)
+          def tree():
+              adb('shell','uiautomator','dump','/sdcard/toque-demo.xml')
+              return list(ET.fromstring(adb('exec-out','cat','/sdcard/toque-demo.xml')).iter('node'))
+          def item(nodes,match):
+              return next((n for n in nodes if n.get('package')==pkg and any(match(n.get(k,'').strip()) for k in ('text','content-desc'))),None)
+          def wait(match,seconds):
+              until=time.monotonic()+seconds
+              while time.monotonic()<until:
+                  try:
+                      n=item(tree(),match)
+                      if n is not None: return n
+                  except (subprocess.SubprocessError,ET.ParseError): pass
+                  time.sleep(1)
+          def bounds(n):
+              b=tuple(map(int,re.findall(r'\d+',n.get('bounds',''))))
+              assert len(b)==4 and b[0]<b[2] and b[1]<b[3]
+              return b
+          s=adb('shell','am','start','-W','-a','android.intent.action.MAIN','-c','android.intent.category.LAUNCHER','-p',pkg).decode()
+          assert 'Status: ok' in s,'Launcher did not open'
+          banner=wait(lambda x:x=='PUBLICIDADE · TESTE',65)
+          assert banner is not None,'Demo loaded marker unconfirmed; no ad or consent touched'
+          print('TOQUE_BANNER_DEMO_LOADED (native SDK onAdLoaded marker)',flush=True)
+          isplay=lambda x:x in ('▶  JOGAR','▶ JOGAR','JOGAR')
+          play=wait(isplay,10)
+          if play is None and bounds(banner)[1]>720:
+              adb('shell','input','swipe','275','710','275','360','450')
+              play=wait(isplay,10)
+          assert play is not None,'Play button not visible'
+          rect=bounds(play)
+          assert rect[3]<bounds(banner)[1],'Play not safely above advertisement; no tap'
+          adb('shell','input','tap',str((rect[0]+rect[2])//2),str((rect[1]+rect[3])//2))
+          assert wait(lambda x:x=='TOQUE NO SÍMBOLO',12) is not None,'Game did not open'
+          game=tree()
+          assert item(game,lambda x:x.startswith('Símbolo ')) is not None,'No game controls'
+          assert item(game,lambda x:x.startswith('PUBLICIDADE')) is None,'Banner visible in game'
+          print('TOQUE_GAME_NO_BANNER_OK: Play actionable, controls visible and no banner in game. No ad clicked.',flush=True)
+          PY
+          SCRIPT
