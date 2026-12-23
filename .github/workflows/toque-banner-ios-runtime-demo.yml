@@ -1,0 +1,149 @@
+name: Toque Certo banner-only iOS runtime QA
+"on":
+  push:
+    branches: [qa/toque-banner-ios-runtime-20261223]
+    paths: [.github/workflows/toque-banner-ios-runtime-demo.yml]
+permissions:
+  contents: read
+concurrency:
+  group: toque-banner-ios-runtime-demo-20261223
+  cancel-in-progress: false
+env:
+  CI: "1"
+  EXPO_NO_DOTENV: "1"
+  EXPO_NO_TELEMETRY: "1"
+  EXPO_PUBLIC_ADS_ENABLED: "false"
+  EXPO_PUBLIC_BANNERS_ENABLED: "true"
+  EXPO_PUBLIC_ADMOB_USE_TEST_IDS: "1"
+  EXPO_PUBLIC_AD_TELEMETRY_REMOTE: "0"
+jobs:
+  ios:
+    if: github.repository == 'implantarhconsultoria-coder/toque-certo' && github.event.repository.private == false && github.ref == 'refs/heads/qa/toque-banner-ios-runtime-20261223'
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24"
+      - name: Build exact revision and exercise only the demo banner
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=3699c363922d0fc276bd387532978c4d253b568e
+          test "$(git rev-parse HEAD^)" = "$base"
+          test "$(git diff --name-only "$base" HEAD)" = .github/workflows/toque-banner-ios-runtime-demo.yml
+          scratch="$RUNNER_TEMP/toque-demo"
+          mkdir -p "$scratch"
+          git archive "$base" | tar -xf - -C "$scratch"
+          cd "$scratch"
+          npm ci --include=dev --no-audit --no-fund
+          npm run preflight:ads
+          export NODE_ENV=production
+          ./node_modules/.bin/expo prebuild --platform ios --no-install
+          pod install --project-directory=ios
+          cat > "$RUNNER_TEMP/target.rb" <<'RUBY'
+          #!/usr/bin/env ruby
+          # Only run against the disposable Expo-prebuilt QA project after CocoaPods.
+          require 'xcodeproj'
+          require 'fileutils'
+          
+          project_path, swift_path = ARGV
+          abort 'usage: add-toque-demo-qa-target.rb project.xcodeproj path/to/SwiftFile.swift' unless project_path && swift_path
+          project_path = File.expand_path(project_path)
+          swift_path = File.expand_path(swift_path)
+          abort 'disposable iOS project and Swift test required' unless File.directory?(project_path) && File.file?(swift_path)
+          project = Xcodeproj::Project.open(project_path)
+          apps = project.targets.select { |t| t.product_type == 'com.apple.product-type.application' }
+          abort 'expected one application target' unless apps.size == 1
+          host = apps[0]
+          configs = host.build_configurations
+          abort 'host project is not the sandbox bundle' unless configs.all? { |c| c.build_settings['PRODUCT_BUNDLE_IDENTIFIER'] == 'com.implanta.toquecerto' }
+          test_name = 'ToqueDemoAdsUITests'
+          abort 'QA test target already exists' if project.targets.any? { |t| t.name == test_name }
+          ios_version = configs.map { |c| c.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] }.compact.first || '16.0'
+          test = project.new_target(:ui_test_bundle, test_name, :ios, ios_version, nil, :swift)
+          test.add_dependency(host)
+          # Copy the Swift source into the disposable Xcode SOURCE_ROOT; avoid references crossing CI scratch trees.
+          test_dir = File.join(File.dirname(project_path), test_name)
+          abort 'QA source directory already exists' if File.exist?(test_dir)
+          FileUtils.mkdir_p(test_dir)
+          FileUtils.cp(swift_path, File.join(test_dir, "#{test_name}.swift"))
+          group = project.main_group.new_group(test_name, test_name)
+          ref = group.new_file("#{test_name}.swift")
+          test.source_build_phase.add_file_reference(ref)
+          test.build_configurations.each do |c|
+            c.build_settings.merge!(
+              'PRODUCT_BUNDLE_IDENTIFIER' => 'com.implanta.toquecerto.uitests',
+              'SWIFT_VERSION' => '5.0',
+              'TEST_TARGET_NAME' => host.name,
+              'GENERATE_INFOPLIST_FILE' => 'YES',
+              'CODE_SIGNING_ALLOWED' => 'YES',
+              'CODE_SIGNING_REQUIRED' => 'NO',
+              'CODE_SIGN_STYLE' => 'Manual',
+              'CODE_SIGN_IDENTITY' => '-',
+              'ONLY_ACTIVE_ARCH' => 'YES',
+              'SDKROOT' => 'iphonesimulator',
+              'SUPPORTED_PLATFORMS' => 'iphonesimulator',
+              'FRAMEWORK_SEARCH_PATHS' => ['$(inherited)', '$(PLATFORM_DIR)/Developer/Library/Frameworks'],
+              'OTHER_LDFLAGS' => ['$(inherited)', '-framework', 'XCTest'],
+              'LD_RUNPATH_SEARCH_PATHS' => ['$(inherited)', '@executable_path/Frameworks', '@loader_path/Frameworks', '@loader_path/../../Frameworks']
+            )
+          end
+          attrs = project.root_object.attributes
+          attrs['TargetAttributes'] ||= {}
+          attrs['TargetAttributes'][test.uuid] = {'TestTargetID' => host.uuid}
+          # This is a disposable QA project only; the host keeps matching the prior unsigned simulator build.
+          configs.each { |c| c.build_settings['CODE_SIGNING_ALLOWED'] = 'NO' }
+          project.save
+          scheme = Xcodeproj::XCScheme.new
+          scheme.configure_with_targets(host, test, launch_target: true)
+          scheme.test_action.build_configuration = 'Release'
+          scheme.save_as(project_path, 'ToqueDemoSmoke', true)
+          RUBY
+          cat > "$RUNNER_TEMP/ToqueDemoAdsUITests.swift" <<'SWIFT'
+          import XCTest
+          final class ToqueDemoAdsUITests: XCTestCase {
+              func testDemoBannerAndGame() {
+                  continueAfterFailure = false
+                  let app = XCUIApplication(bundleIdentifier: "com.implanta.toquecerto")
+                  app.launch()
+                  let banner = app.staticTexts["PUBLICIDADE · TESTE"]
+                  XCTAssertTrue(banner.waitForExistence(timeout: 75), "INCONCLUSIVO: callback banner demo não observado; sem ação no anúncio ou no consentimento")
+                  let scroll = app.scrollViews.firstMatch
+                  let play = app.buttons.matching(NSPredicate(format: "label IN %@", ["▶  JOGAR","▶ JOGAR","JOGAR"])).firstMatch
+                  if !play.isHittable && scroll.exists && scroll.isHittable { scroll.swipeUp(velocity: .slow) }
+                  XCTAssertTrue(play.isHittable, "Botão Jogar não acessível")
+                  XCTAssertLessThan(play.frame.maxY, banner.frame.minY, "Separação entre Jogar e banner não demonstrada")
+                  play.tap()
+                  XCTAssertTrue(app.staticTexts["TOQUE NO SÍMBOLO"].waitForExistence(timeout: 12))
+                  XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Símbolo ")).firstMatch.exists)
+                  XCTAssertFalse(banner.exists, "Banner não deve estar na partida")
+              }
+          }
+          SWIFT
+          p="$(find ios -maxdepth 1 -name '*.xcodeproj' -print -quit)"
+          w="$(find ios -maxdepth 1 -name '*.xcworkspace' -print -quit)"
+          test -n "$p" && test -n "$w"
+          ruby "$RUNNER_TEMP/target.rb" "$p" "$RUNNER_TEMP/ToqueDemoAdsUITests.swift"
+          sim="$(xcrun simctl list devices available --json | jq -r '[.devices | to_entries | sort_by(.key) | reverse | .[] | select(.key | contains("SimRuntime.iOS")) | .value[] | select(.isAvailable and (.name | startswith("iPhone "))) | .udid][0] // empty')"
+          test -n "$sim"
+          xcrun simctl boot "$sim"
+          trap 'xcrun simctl shutdown "$sim" || true' EXIT
+          xcrun simctl bootstatus "$sim" -b
+          xc=(xcodebuild -workspace "$w" -scheme ToqueDemoSmoke -configuration Release -sdk iphonesimulator -destination "platform=iOS Simulator,id=$sim" -derivedDataPath "$RUNNER_TEMP/toque-xcuitest" -parallel-testing-enabled NO)
+          "${xc[@]}" -quiet build-for-testing
+          app="$(find "$RUNNER_TEMP/toque-xcuitest/Build/Products/Release-iphonesimulator" -maxdepth 1 -name '*.app' ! -name '*Runner.app' -print -quit)"
+          test -n "$app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")" = 'com.implanta.toquecerto'
+          test "$(/usr/libexec/PlistBuddy -c 'Print GADApplicationIdentifier' "$app/Info.plist")" = 'ca-app-pub-3940256099942544~1458002511'
+          strings "$app/main.jsbundle" > "$RUNNER_TEMP/js-strings.txt"
+          grep -Fq 'toque-home-banner' "$RUNNER_TEMP/js-strings.txt"
+          grep -Fq '3940256099942544/2934735716' "$RUNNER_TEMP/js-strings.txt"
+          "${xc[@]}" -quiet -resultBundlePath "$RUNNER_TEMP/toque-ui.xcresult" test-without-building
+          xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/toque-ui.xcresult" |
+            jq -e '.passedTests == 1 and .failedTests == 0 and .skippedTests == 0' >/dev/null
+          echo 'PASS: iOS simulator native demo banner callback, safe menu separation, gameplay controls and no banner during play.'
