@@ -68,7 +68,7 @@ let privacyEditing = false;
 let preparing: Promise<boolean> | null = null;
 
 /** Consentimento UMP → ATT → configuração → inicialização, uma vez por sessão. */
-function prepare(): Promise<boolean> {
+function prepare(allowTracking = true): Promise<boolean> {
   if (privacyEditing) return Promise.resolve(false);
   if (initialized) return Promise.resolve(true);
   if (preparing) return preparing;
@@ -87,7 +87,7 @@ function prepare(): Promise<boolean> {
       if (!canRequest) throw consentError;
     }
     if (!canRequest) return false;
-    await requestTrackingIfNeeded();
+    if (allowTracking) await requestTrackingIfNeeded();
     const testDevices = (process.env.EXPO_PUBLIC_ADMOB_TEST_DEVICE_IDS || '')
       .split(',').map((s: string) => s.trim()).filter(Boolean);
     if (testDevices.length) {
@@ -99,6 +99,11 @@ function prepare(): Promise<boolean> {
     return true;
   })().finally(() => { preparing = null; });
   return preparing;
+}
+
+/** Banner uses the same UMP guard without requesting ATT or preloading rewarded ads. */
+export function prepareBannerAds(): Promise<boolean> {
+  return prepare(false);
 }
 
 let controller: RewardedController | null = null;
@@ -160,7 +165,8 @@ export async function showRewardedAd(placement = 'desconhecido'): Promise<boolea
 
 /** Permite rever as escolhas UMP e descarta anúncios carregados com a escolha anterior. */
 export async function showAdPrivacyOptions(): Promise<void> {
-  if (!rewardedAdsAvailable() || privacyEditing || controller?.status().presenting) return;
+  const bannerEnabled = process.env.EXPO_PUBLIC_BANNERS_ENABLED === 'true';
+  if ((!rewardedAdsAvailable() && !bannerEnabled) || privacyEditing || controller?.status().presenting) return;
   privacyEditing = true;
   try {
     // Evita concorrer com a solicitação inicial de consentimento.

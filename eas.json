@@ -17,7 +17,9 @@
       },
       "autoIncrement": true,
       "env": {
-        "EXPO_PUBLIC_ADS_ENABLED": "false"
+        "EXPO_PUBLIC_ADS_ENABLED": "false",
+        "EXPO_PUBLIC_BANNERS_ENABLED": "true",
+        "EXPO_PUBLIC_ADMOB_BANNER_IOS": "ca-app-pub-9360827223542670/9421289829"
       }
     },
     "production": {
@@ -27,7 +29,9 @@
       },
       "autoIncrement": true,
       "env": {
-        "EXPO_PUBLIC_ADS_ENABLED": "false"
+        "EXPO_PUBLIC_ADS_ENABLED": "false",
+        "EXPO_PUBLIC_BANNERS_ENABLED": "true",
+        "EXPO_PUBLIC_ADMOB_BANNER_ANDROID": "ca-app-pub-9360827223542670/7874511078"
       }
     },
     "ads-validation": {
@@ -52,6 +56,29 @@
       "env": {
         "EXPO_PUBLIC_ADMOB_USE_TEST_IDS": "1",
         "EXPO_PUBLIC_AD_DIAGNOSTICS": "1"
+      }
+    },
+    "banner-validation": {
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_ADS_ENABLED": "false",
+        "EXPO_PUBLIC_BANNERS_ENABLED": "true",
+        "EXPO_PUBLIC_ADMOB_USE_TEST_IDS": "1"
+      }
+    },
+    "banner-validation-ios": {
+      "distribution": "store",
+      "ios": {
+        "simulator": false
+      },
+      "autoIncrement": true,
+      "env": {
+        "EXPO_PUBLIC_ADS_ENABLED": "false",
+        "EXPO_PUBLIC_BANNERS_ENABLED": "true",
+        "EXPO_PUBLIC_ADMOB_USE_TEST_IDS": "1"
       }
     }
   },

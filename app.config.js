@@ -18,6 +18,8 @@ function withOptionalPortraitFeature(config) {
 module.exports = ({ config }) => {
   config = withOptionalPortraitFeature(config);
   if (process.env.EXPO_PUBLIC_ADS_ENABLED !== 'false') return config;
+  const bannerOnlyDemo = process.env.EXPO_PUBLIC_BANNERS_ENABLED === 'true'
+    && process.env.EXPO_PUBLIC_ADMOB_USE_TEST_IDS === '1';
 
   return {
     ...config,
@@ -34,6 +36,10 @@ module.exports = ({ config }) => {
       const [name, options] = plugin;
       if (name === 'react-native-google-mobile-ads') {
         const pausedOptions = { ...options, delayAppMeasurementInit: true };
+        if (bannerOnlyDemo) {
+          pausedOptions.androidAppId = 'ca-app-pub-3940256099942544~3347511713';
+          pausedOptions.iosAppId = 'ca-app-pub-3940256099942544~1458002511';
+        }
         delete pausedOptions.userTrackingUsageDescription;
         return [name, pausedOptions];
       }

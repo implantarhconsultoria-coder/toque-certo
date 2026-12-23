@@ -12,6 +12,8 @@ const EXPECTED = {
   androidAppId: 'ca-app-pub-9360827223542670~1221182868',
   rewardedIos: 'ca-app-pub-9360827223542670/2709077242',
   rewardedAndroid: 'ca-app-pub-9360827223542670/8368598037',
+  bannerAndroid: 'ca-app-pub-9360827223542670/7874511078',
+  bannerIos: 'ca-app-pub-9360827223542670/9421289829',
 };
 
 const adsPlugin = app.plugins.find(p => Array.isArray(p) && p[0] === 'react-native-google-mobile-ads')?.[1];
@@ -42,6 +44,25 @@ for (const name of ['production', 'testflight']) {
 for (const name of ['ads-validation', 'ads-validation-ios']) {
   const env = eas.build?.[name]?.env ?? {};
   if (env.EXPO_PUBLIC_ADMOB_USE_TEST_IDS !== '1') errors.push(`Perfil ${name} deve usar anúncios de teste.`);
+}
+
+for (const name of ['banner-validation', 'banner-validation-ios']) {
+  const env = eas.build?.[name]?.env ?? {};
+  if (env.EXPO_PUBLIC_BANNERS_ENABLED !== 'true'
+      || env.EXPO_PUBLIC_ADMOB_USE_TEST_IDS !== '1'
+      || env.EXPO_PUBLIC_ADS_ENABLED !== 'false'
+      || env.EXPO_PUBLIC_ADMOB_BANNER_ANDROID || env.EXPO_PUBLIC_ADMOB_BANNER_IOS) {
+    errors.push(`Perfil ${name} deve isolar apenas o banner com anúncios de teste.`);
+  }
+}
+for (const [name, platform, expectedId] of [['production', 'ANDROID', EXPECTED.bannerAndroid], ['testflight', 'IOS', EXPECTED.bannerIos]]) {
+  const env = eas.build?.[name]?.env ?? {};
+  if (env.EXPO_PUBLIC_BANNERS_ENABLED === 'true') {
+    if (env[`EXPO_PUBLIC_ADMOB_BANNER_${platform}`] !== expectedId) {
+      errors.push(`Perfil ${name} tem banner ativo sem unidade comercial válida.`);
+    }
+    if (env.EXPO_PUBLIC_ADS_ENABLED !== 'false') errors.push(`Perfil ${name} não deve reativar premiados.`);
+  }
 }
 
 if (errors.length) {

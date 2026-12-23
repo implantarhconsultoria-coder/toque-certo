@@ -17,10 +17,10 @@ on:
         type: boolean
         default: false
       profile:
-        description: 'loja (IDs reais) ou validacao (anúncios de TESTE + diagnóstico, nunca envia às lojas)'
+        description: 'loja (IDs reais), validacao (anúncios demo existentes) ou banner-validacao (só banner demo, sem envio)'
         required: false
         type: choice
-        options: [validacao, loja]
+        options: [validacao, banner-validacao, loja]
         default: 'validacao'
 
 permissions:
@@ -62,7 +62,7 @@ jobs:
           INPUT_PLATFORM: ${{ inputs.platform }}
         run: |
           set -euo pipefail
-          case "$INPUT_PROFILE" in loja|validacao) ;; *) echo "::error::Perfil inválido"; exit 1 ;; esac
+          case "$INPUT_PROFILE" in loja|validacao|banner-validacao) ;; *) echo "::error::Perfil inválido"; exit 1 ;; esac
           PROFILE_IOS=testflight
           PROFILE_ANDROID=production
           SUBMIT=""
@@ -70,6 +70,10 @@ jobs:
           if [ "$INPUT_PROFILE" = "validacao" ]; then
             PROFILE_IOS=ads-validation-ios
             PROFILE_ANDROID=ads-validation
+            SUBMIT=""
+          elif [ "$INPUT_PROFILE" = "banner-validacao" ]; then
+            PROFILE_IOS=banner-validation-ios
+            PROFILE_ANDROID=banner-validation
             SUBMIT=""
           fi
           echo "Perfis: iOS=$PROFILE_IOS Android=$PROFILE_ANDROID envio='${SUBMIT:-nenhum}'"

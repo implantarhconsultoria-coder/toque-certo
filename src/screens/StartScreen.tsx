@@ -9,6 +9,8 @@ import { colors } from '../theme/colors';
 import { useAuth } from '../auth/AuthContext';
 import { ArcadeBackdrop, GlassStat, NeonButton } from '../components/ArcadeUI';
 import { loadProgress, saveProgress } from '../services/progressStore';
+import AdFooter from '../components/AdFooter';
+import { bannerAdsAvailable } from '../services/bannerAds';
 import AdDiagnosticsPanel from '../components/AdDiagnosticsPanel';
 import { preloadRewardedAd, rewardedAdsAvailable, showRewardedAd, showAdPrivacyOptions } from '../services/rewardedAds';
 import { canClaimDaily, claimDaily, dailyReward, EMPTY_PROGRESS, levelInfo, parseChallenge, Progress } from '../utils/progression';
@@ -157,6 +159,7 @@ export default function StartScreen({ navigation }: Props) {
           <Text style={styles.footerNote}>JOGUE GRÁTIS · SUBA DE NÍVEL · DESAFIE AMIGOS</Text>
         </View>
       </ScrollView>
+      {panel === null && <AdFooter />}
 
       <Modal visible={panel !== null} transparent animationType="fade" onRequestClose={() => setPanel(null)}>
         <View style={styles.modalScrim}>
@@ -191,7 +194,7 @@ export default function StartScreen({ navigation }: Props) {
                 }} style={{ paddingTop: 14 }}>
                   <Text style={styles.settingHelp}>POLÍTICA DE PRIVACIDADE</Text>
                 </TouchableOpacity>
-                {rewardedAdsAvailable() && (
+                {(rewardedAdsAvailable() || bannerAdsAvailable()) && (
                   <TouchableOpacity onPress={() => { void showAdPrivacyOptions(); }} accessibilityRole="button" style={{ paddingVertical: 14 }}>
                     <Text style={styles.settingHelp}>PRIVACIDADE DOS ANÚNCIOS</Text>
                     <Text style={styles.missionDesc}>Rever suas escolhas de consentimento</Text>
