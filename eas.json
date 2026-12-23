@@ -1,7 +1,7 @@
 {
   "cli": {
     "version": ">= 16.0.0",
-    "appVersionSource": "remote"
+    "appVersionSource": "local"
   },
   "build": {
     "preview": {
@@ -74,7 +74,7 @@
       "ios": {
         "simulator": false
       },
-      "autoIncrement": true,
+      "autoIncrement": false,
       "env": {
         "EXPO_PUBLIC_ADS_ENABLED": "false",
         "EXPO_PUBLIC_BANNERS_ENABLED": "true",
