@@ -1,6 +1,6 @@
 name: Toque Certo Android - exact existing demo banner
 on:
-  workflow_dispatch:
+  workflow_dispatch: {}
 permissions:
   account:
     role: runner
