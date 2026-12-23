@@ -24,7 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
@@ -34,7 +34,7 @@ jobs:
         run: |
           set -euo pipefail
           base=3699c363922d0fc276bd387532978c4d253b568e
-          test "$(git rev-parse HEAD^)" = "$base"
+          test "$(git rev-parse HEAD^^)" = "$base"
           test "$(git diff --name-only "$base" HEAD)" = .github/workflows/toque-banner-ios-runtime-demo.yml
           scratch="$RUNNER_TEMP/toque-demo"
           mkdir -p "$scratch"
@@ -79,6 +79,9 @@ jobs:
             c.build_settings.merge!(
               'PRODUCT_BUNDLE_IDENTIFIER' => 'com.implanta.toquecerto.uitests',
               'SWIFT_VERSION' => '5.0',
+              'PRODUCT_NAME' => test_name,
+              'EXECUTABLE_NAME' => test_name,
+              'WRAPPER_EXTENSION' => 'xctest',
               'TEST_TARGET_NAME' => host.name,
               'GENERATE_INFOPLIST_FILE' => 'YES',
               'CODE_SIGNING_ALLOWED' => 'YES',
@@ -128,6 +131,7 @@ jobs:
           p="$(find ios -maxdepth 1 -name '*.xcodeproj' -print -quit)"
           w="$(find ios -maxdepth 1 -name '*.xcworkspace' -print -quit)"
           test -n "$p" && test -n "$w"
+          ruby -c "$RUNNER_TEMP/target.rb"
           ruby "$RUNNER_TEMP/target.rb" "$p" "$RUNNER_TEMP/ToqueDemoAdsUITests.swift"
           sim="$(xcrun simctl list devices available --json | jq -r '[.devices | to_entries | sort_by(.key) | reverse | .[] | select(.key | contains("SimRuntime.iOS")) | .value[] | select(.isAvailable and (.name | startswith("iPhone "))) | .udid][0] // empty')"
           test -n "$sim"
@@ -135,6 +139,8 @@ jobs:
           trap 'xcrun simctl shutdown "$sim" || true' EXIT
           xcrun simctl bootstatus "$sim" -b
           xc=(xcodebuild -workspace "$w" -scheme ToqueDemoSmoke -configuration Release -sdk iphonesimulator -destination "platform=iOS Simulator,id=$sim" -derivedDataPath "$RUNNER_TEMP/toque-xcuitest" -parallel-testing-enabled NO)
+          xcodebuild -project "$p" -target ToqueDemoAdsUITests -configuration Release -sdk iphonesimulator -showBuildSettings -json > "$RUNNER_TEMP/toque-settings.json"
+          jq -e '[.[] | select(.target == "ToqueDemoAdsUITests") | .buildSettings | select(.PRODUCT_NAME == "ToqueDemoAdsUITests" and .EXECUTABLE_NAME == "ToqueDemoAdsUITests" and .WRAPPER_EXTENSION == "xctest" and .FULL_PRODUCT_NAME == "ToqueDemoAdsUITests.xctest")] | length > 0' "$RUNNER_TEMP/toque-settings.json" >/dev/null
           "${xc[@]}" -quiet build-for-testing
           app="$(find "$RUNNER_TEMP/toque-xcuitest/Build/Products/Release-iphonesimulator" -maxdepth 1 -name '*.app' ! -name '*Runner.app' -print -quit)"
           test -n "$app"
